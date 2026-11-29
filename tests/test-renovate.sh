@@ -719,6 +719,103 @@ assert_eq "and none, applied in order, leaves a cosign bump set to automerge" \
     "" "${COSIGN[automerged]-missing}"
 
 # =============================================================================
+# The hive-review label on routine updates
+# =============================================================================
+#
+# The hive merges a green Renovate pull request on its own only when the pull
+# request carries hive-review. Routine updates (minor, patch, digest, pin,
+# pinDigest) get it; a major update and every package whose rule turns
+# automerge off must end with no such label. Every rule is replayed in order, so
+# a labelling rule placed after the one that clears a package's labels fails
+# here. See tests/lib/renovate_rules.py.
+label_facts=""
+if label_facts=$(python3 - "${CONFIG}" "${REPO_ROOT}" <<'PY'
+import json
+import pathlib
+import sys
+
+config = json.loads(pathlib.Path(sys.argv[1]).read_text())
+sys.path.insert(0, str(pathlib.Path(sys.argv[2]) / "tests" / "lib"))
+from renovate_rules import labels_for  # noqa: E402
+
+LABEL = "hive-review"
+ROUTINE = ("minor", "patch", "digest", "pin", "pinDigest")
+ALL_TYPES = ("major",) + ROUTINE
+
+
+def update(name, manager, datasource, update_type):
+    return {
+        "name": name,
+        "manager": manager,
+        "datasource": datasource,
+        "dep_type": None,
+        "type": update_type,
+        "file": ".github/workflows/build.yml",
+    }
+
+
+# Packages whose rule turns automerge off, derived so a new one is covered.
+excluded = sorted(
+    {
+        name
+        for rule in config.get("packageRules", [])
+        if rule.get("automerge") is False
+        for name in rule.get("matchPackageNames", [])
+    }
+)
+print(f"excluded\t{' '.join(excluded)}")
+
+routine_missing = []
+for manager, datasource, name in (
+    ("github-actions", "github-tags", "actions/checkout"),
+    ("custom.regex", "docker", "quay.io/coreos/chunkah"),
+):
+    for update_type in ROUTINE:
+        labels = labels_for(config, update(name, manager, datasource, update_type))
+        if LABEL not in labels:
+            routine_missing.append(f"{name}:{update_type}")
+print(f"routine_missing\t{' '.join(routine_missing)}")
+
+major_labelled = []
+for manager, datasource, name in (
+    ("github-actions", "github-tags", "actions/checkout"),
+    ("custom.regex", "docker", "quay.io/coreos/chunkah"),
+    ("custom.regex", "github-releases", "sigstore/cosign"),
+):
+    labels = labels_for(config, update(name, manager, datasource, "major"))
+    if LABEL in labels:
+        major_labelled.append(name)
+print(f"major_labelled\t{' '.join(major_labelled)}")
+
+excluded_labelled = []
+for name in excluded:
+    for update_type in ALL_TYPES:
+        labels = labels_for(config, update(name, "custom.regex", "github-releases", update_type))
+        if LABEL in labels:
+            excluded_labelled.append(f"{name}:{update_type}")
+print(f"excluded_labelled\t{' '.join(excluded_labelled)}")
+PY
+); then
+    _pass "the hive-review labelling can be evaluated"
+else
+    _fail "the hive-review labelling can be evaluated" "failed to load renovate.json"
+fi
+
+declare -A LABELS=()
+while IFS=$'\t' read -r key value; do
+    [[ -n "${key}" ]] && LABELS["${key}"]="${value}"
+done <<<"${label_facts}"
+
+assert_eq "the package whose rule turns automerge off is still sigstore/cosign" \
+    "sigstore/cosign" "${LABELS[excluded]:-}"
+assert_eq "every routine update gets the hive-review label" \
+    "" "${LABELS[routine_missing]-missing}"
+assert_eq "a major update gets no hive-review label" \
+    "" "${LABELS[major_labelled]-missing}"
+assert_eq "no update of a package with automerge off gets the hive-review label" \
+    "" "${LABELS[excluded_labelled]-missing}"
+
+# =============================================================================
 # When Renovate rewrites its own branches
 # =============================================================================
 #
