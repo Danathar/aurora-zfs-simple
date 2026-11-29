@@ -81,3 +81,16 @@ def decide(config, update):
             enabled = rule.get("enabled", enabled)
             automerge = rule.get("automerge", automerge)
     return enabled, automerge
+
+
+def labels_for(config, update):
+    """Return the labels one update ends with after every rule, in order.
+
+    A later applying rule's "labels" replaces an earlier one's, which is how
+    Renovate treats "labels" (only "addLabels" accumulates).
+    """
+    labels = list(config.get("labels", []))
+    for rule in config.get("packageRules", []):
+        if applies(rule, update):
+            labels = list(rule.get("labels", labels))
+    return labels
