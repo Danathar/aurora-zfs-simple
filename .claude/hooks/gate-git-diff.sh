@@ -654,6 +654,7 @@ add_heredoc_reread() {
   local text="$1" j
   heredoc_rereads+=("${text}")
   for ((j = 0; j < ${#text}; j++)); do
+    # shellcheck disable=SC2016 # the literal $( is the substitution opener to find
     case "${text:j:2}" in
     '$(') heredoc_rereads+=("${text:j+2}") ;;
     *) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;

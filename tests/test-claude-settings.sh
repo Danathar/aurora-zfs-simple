@@ -3457,6 +3457,28 @@ corpus_row refuse "1 env: the settings environment is taken away" \
 corpus_row allow "1 env: the settings environment is left alone" \
     '(( x = 1 )); echo PATH'
 
+# unshare's -w/--wd and -R/--root start the command in another directory, as
+# env -C does; its other options (--net, -n) leave the directory alone, so a
+# gate that refused every option word would over-refuse them. find's -execdir
+# and -okdir run the command from the directory of each file found; -exec
+# runs it from here.
+corpus_row refuse "5 option: unshare --wd" 'unshare --wd=/tmp git diff -- x .env'
+corpus_row refuse "5 option: unshare --root" 'unshare --root /tmp git diff -- x .env'
+corpus_row allow "5 option: unshare --net keeps the directory" 'unshare --net git diff HEAD'
+corpus_row allow "5 option: unshare -n keeps the directory" 'unshare -n git diff HEAD'
+corpus_row refuse "5 option: find -okdir" 'find /tmp -okdir git diff -- x .env \;'
+corpus_row allow "5 option: find -exec runs from here" 'find /tmp -exec echo hi \;'
+
+# An unquoted here-document body is read as shell once more, with its quotes:
+# the apostrophes in it are text to bash, but the substitution still runs.
+# (`cat`, because an unquoted here-document on an allow-listed command is
+# refused before its body is read.)
+corpus_row refuse "4 name: an unquoted body's substitution past text apostrophes" \
+    $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\nEOF'
+
+corpus_row refuse "4 name: an unterminated body's substitution past text apostrophes" \
+    $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\n'
+
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
 corpus_refused=0
