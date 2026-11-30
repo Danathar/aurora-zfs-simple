@@ -562,6 +562,32 @@ word_has_extglob() {
   return 1
 }
 
+# Whether the `<<` being read is the shift operator of an arithmetic command
+# (`(( y = 1 <<E ))`), not a here-document. Bash reads no body there, so a
+# line that happens to be the delimiter ends nothing, and the quote that
+# follows it is a real quote. An unclosed `((` after the last `))` before the
+# word is the test; reading a real here-document as a shift only means its
+# body is read as shell, which can only refuse more.
+shift_in_arithmetic() {
+  local before="${command_string:0:i}"
+  [[ "${before##*'))'}" == *'(('* ]]
+}
+
+# Whether the `#` being read sits where bash reads it as text, not as the start
+# of a comment: after an odd number of backticks (`` echo `true #` ``) or inside
+# an unclosed `${` (`${x# #}`), where it is the end of a pattern operator or
+# part of the command a backtick holds, and the text after it is still code.
+# Counting backticks without regard to quotes can only keep a comment as
+# words, which refuses more, never less.
+hash_is_text() {
+  local before="${command_string:0:i}" ticks open
+  # shellcheck disable=SC2016 # the literal `${` is what is searched for
+  open='${'
+  ticks="${before//[!\`]/}"
+  ((${#ticks} % 2)) && return 0
+  [[ "${before}" == *"${open}"* && "${before##*"${open}"}" != *'}'* ]]
+}
+
 push_word() {
   raw_words+=("${raw_word}")
   words+=("${raw_word//[\'\"\\]/}")
@@ -575,7 +601,7 @@ end_word() {
     heredoc_await=0
     heredoc_delims+=("${raw_word}")
     heredoc_strips+=(1)
-  elif ((redirect_pending)) && [[ "${redirect_op}" == '<<' ]]; then
+  elif ((redirect_pending)) && [[ "${redirect_op}" == '<<' ]] && ! shift_in_arithmetic; then
     if ((!heredoc_strip)); then
       heredoc_delims+=("${raw_word}")
       heredoc_strips+=(0)
@@ -624,6 +650,18 @@ push_sep() {
 # with its quotes, as a command of its own (see `heredoc_rereads` below): the
 # body when its end is certain, and otherwise all that follows the line, and
 # all that follows each delimiter a substitution may have closed.
+add_heredoc_reread() {
+  local text="$1" j
+  heredoc_rereads+=("${text}")
+  for ((j = 0; j < ${#text}; j++)); do
+    case "${text:j:2}" in
+    '$(') heredoc_rereads+=("${text:j+2}") ;;
+    *) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+    esac
+  done
+  return 0
+}
+
 open_heredocs() {
   local n=0 k delim line found joined quoted body_start
   local -a lines
@@ -651,7 +689,7 @@ open_heredocs() {
         found=1
       elif [[ "${line}" == "${delim}"[\)\`]* ]]; then
         heredoc_literal=1
-        heredoc_rereads+=("${line#"${delim}"}${command_string:heredoc_end}")
+        add_heredoc_reread "${line#"${delim}"}${command_string:heredoc_end}"
       fi
       # Bash removes a backslash-newline from a body it expands, so the next
       # line is not a line of its own there and cannot be the delimiter.
@@ -662,9 +700,9 @@ open_heredocs() {
     done
     if ((!found)); then
       heredoc_literal=1
-      heredoc_rereads+=("${command_string:body_start}")
+      add_heredoc_reread "${command_string:body_start}"
     elif ((!quoted)); then
-      heredoc_rereads+=("${command_string:body_start:heredoc_end-body_start}")
+      add_heredoc_reread "${command_string:body_start:heredoc_end-body_start}"
     fi
   done
 }
@@ -823,7 +861,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     # that spelling is dropped here: a `#` inside a word (`HEAD^#x`) is a
     # character of it, and one straight after an operator (`;#`, `>#`) is
     # kept as a word, which can only over-refuse.
-    if ((!heredoc_literal)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; }; then
+    if ((!heredoc_literal)) && [[ -z "${raw_word}" ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n'] ]]; } && ! hash_is_text; then
       while ((i + 1 < ${#command_string})) && [[ "${command_string:i+1:1}" != $'\n' ]]; do
         ((i++))
       done
@@ -1143,6 +1181,15 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   env_long="${env_long%%=*}"
   if [[ "${wrapper_name}" == env ]] &&
     [[ "${raw_word}" =~ ^-[^-]*C || (${#env_long} -ge 3 && --chdir == "${env_long}"*) ]]; then
+    refuse "${MOVED_MSG}"
+  fi
+  # unshare's -w DIR (--wd) and -R DIR (--root) start the command in another
+  # directory, as env -C does, so `unshare -w /tmp git diff -- x .env` runs
+  # git outside any repository, where two operands are a plain-file diff.
+  # Any short cluster with a w or R, and any long option that could be --wd
+  # or --root, is refused, which only over-refuses.
+  if [[ "${wrapper_name}" == unshare ]] &&
+    [[ "${raw_word}" =~ ^-[^-]*[wR] || "${raw_word}" == --w* || "${raw_word}" == --ro* ]]; then
     refuse "${MOVED_MSG}"
   fi
   # flock's -c/--command hands its argument to a shell rather than passing
@@ -3049,7 +3096,7 @@ done
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded moved=''
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -3067,6 +3114,18 @@ unlisted_program_refusal() {
       esac
     done
   fi
+  # find's -execdir and -okdir run the command from the directory of each
+  # file found, which is not this checkout, so the command is read as it would
+  # be after a `cd` (`find /tmp -execdir git diff -- x .env \;` runs git
+  # outside any repository, where two operands are a plain-file diff).
+  if [[ "${program##*/}" == find ]]; then
+    for idx in "${indices[@]}"; do
+      case "${words[idx]}" in
+      -execdir | -okdir) moved='cd / && ' ;;
+      *) ;;
+      esac
+    done
+  fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do
     idx=${indices[pos]}
     if ((idx <= first)) || [[ "${kinds[idx]}" != word ]]; then
@@ -3079,7 +3138,7 @@ unlisted_program_refusal() {
       expands_to_gated_command "${raw_words[idx]}"
     fi
     for expanded in "${expansions[@]}"; do
-      inner=''
+      inner="${moved}"
       for cut in "${indices[@]:pos}"; do
         if ((cut == idx)) && [[ -n "${expanded}" ]]; then
           inner+="${redirects[cut]}${expanded} "
