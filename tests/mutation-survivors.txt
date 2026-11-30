@@ -13,3 +13,25 @@
 # without its quotes, so the first reading already refused or allowed it:
 # reading it again changes no outcome, only how long the hook takes.
 .claude/hooks/gate-git-diff.sh	delete	[[ "${text}" == *[\'\"]* ]] || continue
+#
+# add_heredoc_reread's callers read no status: the hook runs without `set -e`,
+# and the call is the last command of its branch, so the status the function
+# returns reaches nothing. Changing `return 0` to `return 1`, or deleting it,
+# changes only a value no line reads.
+.claude/hooks/gate-git-diff.sh	return 0	return 0
+.claude/hooks/gate-git-diff.sh	delete	return 0
+#
+# find -execdir and -okdir read as a `cd /` before the command: the hook sets
+# its moved-directory latch at the `cd` whichever connector follows it, so
+# `cd / || cmd` and `cd / && cmd` are refused alike.
+.claude/hooks/gate-git-diff.sh	&&	-execdir | -okdir) moved='cd / && ' ;;
+#
+# The backtick arm of add_heredoc_reread. A reread starting at the character
+# before a backtick already begins at the backtick, and reading from there
+# sees every command the reread after it does (it only reads more as code), so
+# swapping the comparison or the connector leaves each refusal in place; a
+# backtick at the very start of the text is covered by the reread of the whole
+# text. Fuzzing the hook against both edits found no command they decide
+# differently.
+.claude/hooks/gate-git-diff.sh	==	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+.claude/hooks/gate-git-diff.sh	&&	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
