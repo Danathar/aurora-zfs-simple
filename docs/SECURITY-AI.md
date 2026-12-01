@@ -130,6 +130,10 @@ So:
 - **Automation in this repo must never apply a label that means approval.**
   [`.github/labeler.yml`](../.github/labeler.yml) deliberately uses a separate
   `area/*` namespace for its descriptive labels, and says so in its own comments.
+- **One exception, decided by the owner on 2026-11-29 (#550):**
+  [`renovate.json`](../renovate.json) puts `hive-review` on minor, patch,
+  digest and pin updates, and Hive merges such a pull request once its
+  required checks are green. Major updates and `sigstore/cosign` get no label.
 - Before adding any label to an automation's vocabulary, check its description:
   `gh label list --json name,description`.
 - Treat the list above as a snapshot, not a constant. It is owned by an external

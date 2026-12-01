@@ -816,6 +816,74 @@ assert_eq "no update of a package with automerge off gets the hive-review label"
     "" "${LABELS[excluded_labelled]-missing}"
 
 # =============================================================================
+# The safety page names the label that lets Hive merge
+# =============================================================================
+#
+# docs/SECURITY-AI.md's "Labels carry authority" section says automation must
+# never apply a label that means approval. renovate.json applies hive-review,
+# which lets Hive merge, so that section has to name it outside the fenced
+# approval list. Every other label renovate.json applies must stay off that
+# list.
+page_facts=""
+if page_facts=$(python3 -B - "${CONFIG}" "${REPO_ROOT}/docs/SECURITY-AI.md" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+# Labels that let Hive merge a pull request.
+MERGE_LABELS = {"hive-review"}
+
+
+def applied(node):
+    """Yield every label any "labels" or "addLabels" key in the config applies."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("labels", "addLabels"):
+                yield from value
+            else:
+                yield from applied(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from applied(value)
+
+
+labels = set(applied(json.loads(pathlib.Path(sys.argv[1]).read_text())))
+page = pathlib.Path(sys.argv[2]).read_text()
+found = re.search(r"^## Labels carry authority[^\n]*\n(.*?)(?=^## |\Z)", page, re.M | re.S)
+section = found.group(1) if found else ""
+fence = re.compile(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", re.M | re.S)
+approval = {label for block in fence.findall(section) for label in block.split()}
+prose = fence.sub("", section)
+
+merging = labels & MERGE_LABELS
+print(f"merging\t{' '.join(sorted(merging))}")
+print(f"unnamed\t{' '.join(sorted(x for x in merging if f'`{x}`' not in prose))}")
+print(f"approval_read\t{str(bool(approval)).lower()}")
+print(f"other_approval\t{' '.join(sorted((labels - MERGE_LABELS) & approval))}")
+PY
+); then
+    _pass "the safety page's label section can be evaluated"
+else
+    _fail "the safety page's label section can be evaluated" \
+        "failed to load renovate.json or docs/SECURITY-AI.md"
+fi
+
+declare -A PAGE=()
+while IFS=$'\t' read -r key value; do
+    [[ -n "${key}" ]] && PAGE["${key}"]="${value}"
+done <<<"${page_facts}"
+
+assert_eq "renovate.json applies the label that lets Hive merge" \
+    "hive-review" "${PAGE[merging]:-}"
+assert_eq "docs/SECURITY-AI.md's label section names every applied label that lets Hive merge" \
+    "" "${PAGE[unnamed]-missing}"
+assert_eq "the section's approval list was read" \
+    "true" "${PAGE[approval_read]:-}"
+assert_eq "no other label renovate.json applies is on that approval list" \
+    "" "${PAGE[other_approval]-missing}"
+
+# =============================================================================
 # When Renovate rewrites its own branches
 # =============================================================================
 #
