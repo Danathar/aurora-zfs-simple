@@ -3803,7 +3803,7 @@ mutation "reading a gated command behind a program as a command of its own" \
     "setarch x86_64 gh pr view 1 --json number --jq env"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "reading a command string a program hands to a shell" \
-    'refuse_if_refused_alone "${program}" "${text}"' ':' \
+    'refuse_if_refused_alone "${program}" "${moved}${text}"' ':' \
     "script -qc 'git diff /dev/null ./.env' /dev/null"
 # A path to bash is rewritten to bash by the name scan (#426), so the
 # unlisted-program reading sees `bash` and the basename test there has no
