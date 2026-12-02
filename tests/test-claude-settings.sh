@@ -3469,6 +3469,18 @@ corpus_row allow "5 option: unshare -n keeps the directory" 'unshare -n git diff
 corpus_row refuse "5 option: find -okdir" 'find /tmp -okdir git diff -- x .env \;'
 corpus_row allow "5 option: find -exec runs from here" 'find /tmp -exec echo hi \;'
 
+# A cd that leaves the checkout also moves what a string handed to a shell or
+# eval runs in, and a subshell's own cd does the same for the string after it
+# inside the parentheses. The cd spellings of the shared rows stay in the
+# corpus; a wrapper behind a program the gate does not list is read from its
+# own name, so its options are read too.
+corpus_row refuse "5 option: a subshell cd then sh -c" "(cd /tmp; sh -c 'git diff -- x .env')"
+corpus_row allow "5 option: sh -c with no cd before it" "ls; sh -c 'git log -1'"
+corpus_row allow "5 option: a cd and an echo name no git" 'cd /tmp && echo hi'
+corpus_row refuse "5 option: env -C behind prlimit" 'prlimit --nofile=64 env -C /tmp git diff -- x .env'
+corpus_row allow "5 option: a plain wrapper behind prlimit" 'prlimit --nofile=64 timeout 5 git diff HEAD'
+corpus_row refuse "5 option: unshare --r is --root" 'unshare -r --r=/tmp git diff -- x .env'
+
 # An unquoted here-document body is read as shell once more, with its quotes:
 # the apostrophes in it are text to bash, but the substitution still runs.
 # (`cat`, because an unquoted here-document on an allow-listed command is
@@ -3791,7 +3803,7 @@ mutation "reading a gated command behind a program as a command of its own" \
     "setarch x86_64 gh pr view 1 --json number --jq env"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "reading a command string a program hands to a shell" \
-    'refuse_if_refused_alone "${program}" "${text}"' ':' \
+    'refuse_if_refused_alone "${program}" "${moved}${text}"' ':' \
     "script -qc 'git diff /dev/null ./.env' /dev/null"
 # A path to bash is rewritten to bash by the name scan (#426), so the
 # unlisted-program reading sees `bash` and the basename test there has no

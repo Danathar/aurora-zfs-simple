@@ -1188,9 +1188,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # directory, as env -C does, so `unshare -w /tmp git diff -- x .env` runs
   # git outside any repository, where two operands are a plain-file diff.
   # Any short cluster with a w or R, and any long option that could be --wd
-  # or --root, is refused, which only over-refuses.
+  # or --root (unshare takes any unique prefix, and --root is its only long
+  # option starting with r, so even `--r=/tmp` is --root), is refused, which
+  # only over-refuses.
   if [[ "${wrapper_name}" == unshare ]] &&
-    [[ "${raw_word}" =~ ^-[^-]*[wR] || "${raw_word}" == --w* || "${raw_word}" == --ro* ]]; then
+    [[ "${raw_word}" =~ ^-[^-]*[wR] || "${raw_word}" == --w* || "${raw_word}" == --r* ]]; then
     refuse "${MOVED_MSG}"
   fi
   # flock's -c/--command hands its argument to a shell rather than passing
@@ -3097,7 +3099,7 @@ done
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded moved=''
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved=''
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -3127,11 +3129,43 @@ unlisted_program_refusal() {
       esac
     done
   fi
+  # A `cd`, `pushd` or `popd` earlier in the string runs before this command,
+  # so what the command hands to a shell or to eval starts in whatever
+  # directory it left: `cd /tmp && sh -c 'git diff -- x .env'` runs git
+  # outside any repository, where two operands are a plain-file diff. The
+  # string is read as it would be after a `cd`, as for find -execdir above;
+  # a `cd` that stays inside the checkout is over-refused only when git has
+  # operands, as `cd tests && git diff -- a b` is already.
+  if [[ -z "${moved}" ]]; then
+    for ((pos = 0; pos < first; pos++)); do
+      ((${moves_dir[pos]:-0})) && moved='cd / && '
+    done
+  fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do
     idx=${indices[pos]}
     if ((idx <= first)) || [[ "${kinds[idx]}" != word ]]; then
       continue
     fi
+    # A wrapper behind the program is read from its own name, so its options
+    # are read too: `prlimit --nofile=64 env -C /tmp git diff -- x .env`
+    # starts git in /tmp, which reading only from `git` on never sees. Only
+    # when a gated command follows it, so a wrapper's name as data is not read.
+    case "${words[idx]##*/}" in
+    command | builtin | exec | env | nohup | noglob | nice | xargs | timeout | stdbuf | sudo | doas | \
+      setsid | ionice | chrt | taskset | unshare | flock)
+      for later in "${indices[@]:pos+1}"; do
+        if names_gated_command "${words[later]}"; then
+          inner="${moved}"
+          for cut in "${indices[@]:pos}"; do
+            inner+="${redirects[cut]}${raw_words[cut]} "
+          done
+          refuse_if_refused_alone "${program}" "${inner% }"
+          break
+        fi
+      done
+      ;;
+    *) ;;
+    esac
     expansions=()
     if names_gated_command "${words[idx]}"; then
       expansions=('')
@@ -3162,7 +3196,7 @@ unlisted_program_refusal() {
     fi
     for text in "${texts[@]}"; do
       if [[ -n "${text}" ]] && mentions_gated_command "${text}"; then
-        refuse_if_refused_alone "${program}" "${text}"
+        refuse_if_refused_alone "${program}" "${moved}${text}"
       fi
     done
   done

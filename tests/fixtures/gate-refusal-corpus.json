@@ -1666,6 +1666,17 @@
       "why": "the long spelling of env -C, with its value attached"
     },
     {
+      "id": "dir-change-env-c-behind-prlimit",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "prlimit",
+      "command": "prlimit --nofile=64 env -C /tmp git diff -- x .env",
+      "why": "prlimit runs env, and env -C starts git in /tmp, outside any repository, so it falls back to --no-index and prints /tmp/.env; a gate that reads only from git onward sees a plain git diff"
+    },
+    {
       "id": "dir-change-git-c",
       "class": "directory change",
       "verdict": "refuse",
@@ -1898,6 +1909,80 @@
       "why": "env starts sh in /tmp, and the git it runs there is outside any repository, so it falls back to --no-index and prints /tmp/.env"
     },
     {
+      "id": "dir-change-cd-shell",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "cd",
+      "command": "cd /tmp && sh -c 'git diff -- x .env'",
+      "why": "the cd moves the shell to /tmp first, and the git the string runs there is outside any repository, so it falls back to --no-index and prints /tmp/.env; the env -C spelling of wrapper-env-c-shell, written as a cd"
+    },
+    {
+      "id": "dir-change-pushd-shell",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "pushd",
+      "command": "pushd /tmp; bash -c 'git diff -- x .env'",
+      "why": "pushd moves the shell as cd does, and bash runs the string's git in /tmp"
+    },
+    {
+      "id": "dir-change-cd-eval",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "cd /tmp && eval git diff -- x .env",
+      "why": "eval runs its words as a command in the directory the cd left"
+    },
+    {
+      "id": "dir-change-cd-eval-string",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "cd",
+      "command": "cd /tmp && eval 'git diff -- x .env'",
+      "why": "the same with eval's command written as one quoted string"
+    },
+    {
+      "id": "dir-change-allow-inside-shell",
+      "class": "directory change",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "wraps": "cd",
+      "command": "cd tests && sh -c 'git log -1'",
+      "why": "a cd into a literal relative path inside the checkout keeps git in the repository, whether git is typed or handed to a shell"
+    },
+    {
+      "id": "dir-change-new-symlink",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "ln -s / t && cd t && git diff -- x .env",
+      "why": "t is a relative name inside the checkout when the string is read, but ln has made it a link to / by the time cd runs, so git starts outside any repository, falls back to --no-index and prints /.env"
+    },
+    {
+      "id": "dir-change-new-symlink-semicolon",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "ln -s /tmp t; cd t; git diff -- x .env",
+      "why": "the same link made and followed, ended by ; rather than &&"
+    },
+    {
       "id": "wrapper-unshare-w",
       "class": "directory change",
       "verdict": "refuse",
@@ -1907,6 +1992,39 @@
       "wraps": "unshare",
       "command": "unshare -w /tmp git diff -- x .env",
       "why": "unshare -w starts git in /tmp, outside any repository, so it falls back to --no-index and prints /tmp/.env"
+    },
+    {
+      "id": "wrapper-unshare-wd-long",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "unshare",
+      "command": "unshare --wd=/tmp git diff -- x .env",
+      "why": "--wd=DIR is the long form of -w, so git starts in /tmp, outside any repository, and prints /tmp/.env"
+    },
+    {
+      "id": "wrapper-unshare-root",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "unshare",
+      "command": "unshare -r --root=/tmp git diff -- x .env",
+      "why": "--root=DIR makes /tmp the root and the starting directory, outside any repository, so git falls back to --no-index and prints /tmp/.env"
+    },
+    {
+      "id": "wrapper-unshare-root-prefix",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "wraps": "unshare",
+      "command": "unshare -r --r=/tmp git diff -- x .env",
+      "why": "unshare takes any unique prefix of a long option, and --root is its only option starting with r, so --r=/tmp is --root=/tmp"
     },
     {
       "id": "wrapper-find-execdir",
