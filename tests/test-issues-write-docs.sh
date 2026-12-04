@@ -199,9 +199,12 @@ case_arms() {
     ' <<<"${SCRIPT}" | tr '|' '\n' | grep -vxF '*' | LC_ALL=C sort
 }
 
-assert_eq "the step reports a failed, timed-out or never-started run" $'failure\nstartup_failure\ntimed_out' "$(case_arms CONCLUSION)"
-assert_eq "and the job-level filter lets the same three through" \
-    "github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure'" \
+assert_eq "the step reports a failed, timed-out, never-started or cancelled run" \
+    $'cancelled\nfailure\nstartup_failure\ntimed_out' "$(case_arms CONCLUSION)"
+assert_contains "but a cancelled one only when a schedule started it" "${SCRIPT}" \
+    'if [ "${RUN_EVENT}" != "schedule" ]; then'
+assert_eq "and the job-level filter lets the same ones through" \
+    "github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || (github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.event == 'schedule')" \
     "$(auto '."auto-issues.yml".jobs.report.if' | jq -r .)"
 
 # Each accepted event, and how the page names it.
@@ -220,6 +223,8 @@ assert_contains "the bullet says failed, timed-out or never-started, on the defa
 for event in "${!EVENT_PHRASE[@]}"; do
     assert_contains "the bullet names the ${event} event" "${scope_bullet}" "${EVENT_PHRASE[${event}]}"
 done
+assert_contains "the bullet says when a cancelled run counts" "${scope_bullet}" \
+    "and on a cancelled run only when a schedule started it"
 assert_contains "the step takes a build's completion for the boot test alone" "${SCRIPT}" \
     'if [ "${WORKFLOW_NAME}" != "Boot test" ]; then'
 assert_contains "and refuses another branch" "${SCRIPT}" 'if [ "${HEAD_BRANCH}" != "${DEFAULT_BRANCH}" ]; then'
