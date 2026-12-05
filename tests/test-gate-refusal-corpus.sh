@@ -50,8 +50,15 @@ CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d2603
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see.
+#   dir-change-allow-inside, compound-allow-if-cd-inside,
+#   dir-change-allow-inside-shell: even a checkout subdirectory can contain a
+#       different repository whose configuration runs programs. The gate does
+#       not inspect the destination, so it refuses these directory changes.
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
+    dir-change-allow-inside
+    compound-allow-if-cd-inside
+    dir-change-allow-inside-shell
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
