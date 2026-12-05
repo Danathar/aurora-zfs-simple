@@ -505,6 +505,7 @@ raw_words=()
 words=()
 kinds=()
 redirects=() # the operator, for a `target`; empty for anything else
+word_ends=() # where in the string each word was ended
 raw_word=''
 raw_quote=''
 raw_escaped=0
@@ -602,6 +603,7 @@ push_word() {
   words+=("${raw_word//[\'\"\\]/}")
   kinds+=("$1")
   redirects+=("${2-}")
+  word_ends+=("${i}")
   raw_word=''
 }
 end_word() {
@@ -635,6 +637,7 @@ push_sep() {
   words+=("$1")
   kinds+=(sep)
   redirects+=('')
+  word_ends+=("${i}")
   redirect_pending=0
   redirect_op=''
   heredoc_await=0
@@ -3230,53 +3233,176 @@ unlisted_program_refusal() {
   done
 }
 
-# Double-quoted substitutions still execute. Ignore substitution spellings
-# inside single quotes or escaped by a backslash before re-reading the word.
-has_double_quoted_substitution() {
-  local text="$1" quote='' i ch next
-  for ((i = 0; i < ${#text}; i++)); do
-    ch="${text:i:1}"
-    next="${text:i+1:1}"
-    # shellcheck disable=SC2016 # match the literal substitution opener
-    if [[ "${quote}" == "'" ]]; then
-      [[ "${ch}" == "'" ]] && quote=''
-    elif [[ "${ch}" == $'\\' ]]; then
-      # In double quotes a backslash before an ordinary character remains
-      # literal, but that character cannot change quote or substitution state.
-      ((i++))
-    elif [[ -z "${quote}" && "${ch}${next}" == "\$'" ]]; then
-      # $'...' has backslash escapes, \' included: skip to its real end.
-      for ((i += 2; i < ${#text}; i++)); do
-        [[ "${text:i:1}" == "'" ]] && break
-        [[ "${text:i:1}" == $'\\' ]] && ((i++))
-      done
-    elif [[ "${ch}" == '"' ]]; then
-      if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
-    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
-      quote="'"
-    elif [[ "${quote}" == '"' ]] && { [[ "${ch}" == '`' ]] || [[ "${ch}${next}" == '$(' ]]; }; then
-      substitution_text="${text:i}"
+# Double-quoted substitutions still execute, and the words above cannot say
+# where one ends: in `"$(echo "a b"; cmd)"` the inner quote closed the word.
+# So they are cut out of the string by a reader that tracks nested quotes.
+# Each body goes to `substitutions`, as bash reads it, with the position of
+# its opener in the given string in `substitution_starts`. The functions below
+# share `command_string` and `i` with `find_substitutions`, which is also what
+# `hash_is_text` reads.
+
+# Moves `i` to the `'` closing a single-quoted string; with `$1` set, the
+# string is `$'...'`, where a backslash escapes.
+skip_single_quote() {
+  for ((i++; i < ${#command_string}; i++)); do
+    [[ "${command_string:i:1}" == "'" ]] && return
+    [[ -n "${1-}" && "${command_string:i:1}" == $'\\' ]] && ((i++))
+  done
+}
+
+# Moves `i` to the backtick closing the one it is on, which is the first not
+# escaped, quoted or not. `$1` is the body as the inner shell reads it.
+skip_backtick() {
+  local ch next inner=''
+  for ((i++; i < ${#command_string}; i++)); do
+    ch="${command_string:i:1}"
+    if [[ "${ch}" == '`' ]]; then
+      printf -v "$1" '%s' "${inner}"
       return 0
+    elif [[ "${ch}" == $'\\' ]]; then
+      next="${command_string:i+1:1}"
+      [[ "${next}" == [\$\`\\\"] ]] && ch=''
+      inner+="${ch}${next}"
+      ((i++))
+    else
+      inner+="${ch}"
     fi
   done
   return 1
 }
-for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
-  text="${raw_words[idx]}"
-  if has_double_quoted_substitution "${text}"; then
-    unquote_word "${substitution_text}"
-    # A # that was quoted must not become a comment once the quotes are gone.
-    unquoted="${unquoted//'#'/_}"
-    if mentions_gated_command "${unquoted}"; then
-      # A `cd` earlier in the string moves the shell before the substitution.
-      moved=''
-      for ((pos = 0; pos < idx; pos++)); do
-        ((${moves_dir[pos]:-0})) && moved='cd / && '
-      done
-      refuse_if_refused_alone 'quoted substitution' "${moved}echo ${unquoted}"
+
+# Moves `i` from a `"` or `${` to the `"` or `}` (`$1`) that closes it. With
+# `$2` set, a substitution met on the way is recorded. `$3` says a `'` quotes
+# inside `${...}`: always outside double quotes, and inside them only in a
+# pattern (`"${v#'}'}"`), not in a default (`"${v:-it's}"`).
+skip_expanding() {
+  local closer="$1" record="$2" quotes="${3-}" ch two start body inner
+  for ((i++; i < ${#command_string}; i++)); do
+    ch="${command_string:i:1}"
+    two="${command_string:i:2}"
+    start=${i}
+    # shellcheck disable=SC2016 # the openers are matched as text
+    if [[ "${ch}" == "${closer}" ]]; then
+      return 0
+    elif [[ "${ch}" == $'\\' || "${two}" == '$$' ]]; then
+      ((i++))
+    elif [[ "${two}" == '$(' ]]; then
+      ((i++))
+      skip_code ')' '' || { refuse_unended "${record}" "${start}"; return 1; }
+      body="${command_string:start+2:i-start-2}"
+      [[ -n "${record}" ]] && substitutions+=("${body}") && substitution_starts+=("$((offset + start))")
+    elif [[ "${ch}" == '`' ]]; then
+      skip_backtick body || { refuse_unended "${record}" "${start}"; return 1; }
+      [[ -n "${record}" ]] && substitutions+=("${body}") && substitution_starts+=("$((offset + start))")
+    elif [[ "${two}" == '${' ]]; then
+      inner="${quotes}"
+      [[ "${closer}" == '"' && "${command_string:i}" =~ ^..[#!]?[A-Za-z0-9_@*]+(\[[^]]*\])?[#%/^,] ]] && inner=1
+      skip_expanding '}' "${record}" "${inner}" || { refuse_unended "${record}" "${start}"; return 1; }
+    elif [[ "${closer}" == '}' && "${ch}" == '"' ]]; then
+      skip_expanding '"' "${record}" || return 1
+    elif [[ "${closer}" == '}' && -n "${quotes}" && "${ch}" == "'" ]]; then
+      skip_single_quote
     fi
-  fi
-done
+  done
+  return 1
+}
+
+# Refuses a substitution or expansion whose end this reader cannot find, when
+# it is one being recorded (`$1` set) and the text from its opener, at `$2`,
+# names a gated command.
+refuse_unended() {
+  [[ -n "$1" ]] && mentions_gated_command "${command_string:$2}" &&
+    refuse 'blocked: this string holds a quoted command substitution or expansion whose end the gate cannot find (it is unfinished, or holds a case statement or an unfinished here-document), and it names a gated command. Run that command on its own.'
+  return 0
+}
+
+# Reads shell code from `i`. With `$1` set to `)`, moves `i` to the `)` that
+# closes the substitution and fails where that cannot be told. With `$1`
+# empty, reads to the end of the string; `$2` set records substitutions.
+skip_code() {
+  local closer="$1" record="$2" ch two depth=0 begin=$((i + 1)) before body delim line rest end
+  local -a delims=()
+  for ((i++; i < ${#command_string}; i++)); do
+    ch="${command_string:i:1}"
+    two="${command_string:i:2}"
+    # shellcheck disable=SC2016 # the openers are matched as text
+    if [[ "${ch}" == $'\\' || "${two}" == '$$' ]]; then
+      ((i++))
+    elif [[ "${two}" == "\$'" ]]; then
+      ((i++))
+      skip_single_quote escapes
+    elif [[ "${ch}" == "'" ]]; then
+      skip_single_quote
+    elif [[ "${ch}" == '"' ]]; then
+      skip_expanding '"' "${record}" || break
+    elif [[ "${two}" == '${' ]]; then
+      skip_expanding '}' "${record}" 1 || break
+    elif [[ "${ch}" == '`' && -n "${closer}" ]]; then
+      skip_backtick body || break
+    elif [[ "${ch}" == '#' ]] && { ((i == 0)) || [[ "${command_string:i-1:1}" == [$' \t\n;&|()'] ]]; } && ! hash_is_text; then
+      rest="${command_string:i}"
+      rest="${rest%%$'\n'*}"
+      ((i += ${#rest} - 1))
+    elif [[ "${ch}" == '(' ]]; then
+      ((depth++))
+    elif [[ "${ch}" == ')' && -n "${closer}" ]]; then
+      ((depth == 0)) && return 0
+      ((depth--))
+    elif [[ -n "${closer}" && "${command_string:i:5}" == case[$' \t\n'] ]]; then
+      # The `)` of a case pattern closes nothing.
+      before="${command_string:begin:i-begin}"
+      before="${before%"${before##*[!$' \t']}"}"
+      [[ -z "${before}" || "${before}" == *[$';&|(){\n'] || "${before}" =~ (then|do|else|!)$ ]] && return 1
+    elif [[ "${command_string:i:3}" == '<<<' ]]; then
+      ((i += 2))
+    elif [[ "${two}" == '<<' ]]; then
+      rest="${command_string:i+2}"
+      [[ "${rest}" =~ ^-?[$' \t']*([^$' \t\n;&|()<>']+) ]] && delims+=("${BASH_REMATCH[1]//[\'\"\\]/}")
+    elif [[ "${ch}" == $'\n' ]] && ((${#delims[@]})); then
+      # Here-document bodies are not code of this shell. A shell may be what
+      # reads one, so when recording each is searched on its own.
+      end=$((i + 1))
+      for delim in "${delims[@]}"; do
+        while ((end < ${#command_string})); do
+          line="${command_string:end}"
+          line="${line%%$'\n'*}"
+          ((end += ${#line} + 1))
+          [[ "${line#"${line%%[!$'\t']*}"}" == "${delim}" ]] && continue 2
+        done
+      done
+      delims=()
+      [[ -n "${record}" ]] && find_substitutions "${command_string:i+1:end-i-1}" "$((offset + i + 1))"
+      i=$((end - 1))
+    fi
+  done
+  [[ -z "${closer}" ]]
+}
+
+# Searches `$1`, which begins at position `$2` of the whole string.
+find_substitutions() {
+  local command_string="$1" offset="$2" i=-1
+  skip_code '' record
+}
+
+# A `cd` earlier in the string moves the shell before a substitution.
+read_substitution() {
+  local body="$1" start="$2" pos moved=''
+  if ! mentions_gated_command "${body}"; then return; fi
+  for ((pos = 0; pos < ${#words[@]}; pos++)); do
+    ((${moves_dir[pos]:-0} && word_ends[pos] <= start)) && moved='cd / && '
+  done
+  refuse_if_refused_alone 'quoted substitution' "${moved}${body}"
+}
+
+substitutions=()
+substitution_starts=()
+# shellcheck disable=SC2016 # the literal `$(` is the opener searched for
+if [[ "${command_string}" == *'"'* ]] && [[ "${command_string}" == *'$('* || "${command_string}" == *'`'* ]]; then
+  find_substitutions "${command_string}" 0
+  for ((idx = 0; idx < ${#substitutions[@]}; idx++)); do
+    read_substitution "${substitutions[idx]}" "${substitution_starts[idx]}"
+  done
+fi
 
 # The commands of the string, each as its word indices. A `$(...)` or a
 # backtick substitution is a command of its own, and the command around it

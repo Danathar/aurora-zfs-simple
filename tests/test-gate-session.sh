@@ -60,4 +60,109 @@ check_gate 'ANSI-C quoted text hides a double quote and substitution' 0 "${REPO_
 # shellcheck disable=SC2016
 check_gate 'plain quoted git log substitution stays allowed' 0 "${REPO_ROOT}" 'echo "$(git log -1)"'
 check_gate 'systemd-run named later reads an earlier shell string as moved' 2 "${REPO_ROOT}" "sh -c 'git diff -- notes.txt .env' systemd-run"
+# Quotes nested inside a quoted substitution do not end it early.
+# shellcheck disable=SC2016
+check_gate 'nested double quotes do not hide a later command' 2 "${REPO_ROOT}" 'echo "$(echo "a b"; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'quoted format string does not hide a later option' 2 "${REPO_ROOT}" 'x="$(git log --format="%h %s" --output=x -1)"'
+# shellcheck disable=SC2016,SC1003
+check_gate 'escaped double quote does not hide a later command' 2 "${REPO_ROOT}" 'echo "$(echo \"; git log --output=x -1)"'
+# shellcheck disable=SC2016,SC1003
+check_gate 'escaped single quote does not hide a later command' 2 "${REPO_ROOT}" 'x="$(echo \'\''; git diff /dev/null .env)"'
+# shellcheck disable=SC2016
+check_gate 'quoted format string in a substitution stays allowed' 0 "${REPO_ROOT}" 'x="$(git log --format="%h %s" -1)"'
+# shellcheck disable=SC2016
+check_gate 'quoted paren does not end a substitution' 2 "${REPO_ROOT}" 'echo "$(echo ")" '\'')'\''; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'subshell paren does not end a substitution' 2 "${REPO_ROOT}" 'echo "$( (true); git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'paren in a parameter expansion does not end a substitution' 2 "${REPO_ROOT}" 'echo "$(echo ${v#)}; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'paren in a comment does not end a substitution' 2 "${REPO_ROOT}" $'echo "$(true # )\ngit log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'paren in a here-document does not end a substitution' 2 "${REPO_ROOT}" $'echo "$(cat <<EOF\n)\nEOF\ngit log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'paren in a tab-stripped here-document does not end a substitution' 2 "${REPO_ROOT}" $'echo "$(cat <<-\'E F\' <<B\n)\n\tE\nB\n\tgit log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'here-string is not a here-document' 0 "${REPO_ROOT}" $'echo "$(cat <<<word\ngit log -1)"'
+# shellcheck disable=SC2016
+check_gate 'message from a here-document stays allowed' 0 "${REPO_ROOT}" $'printf %s "$(cat <<\'EOF\'\nexplain (git log) isn\'t "special"\nEOF\n)"'
+# shellcheck disable=SC2016
+check_gate 'script in a here-document is read' 2 "${REPO_ROOT}" $'bash <<\'EOF\'\necho "$(git log --output=x -1)"\nEOF'
+# shellcheck disable=SC2016
+check_gate 'comment quote does not hide a later substitution' 2 "${REPO_ROOT}" $'true # "\necho "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'nested quotes in a parameter default are tracked' 2 "${REPO_ROOT}" 'echo "${v:-"$(echo "a b"; git log --output=x -1)"}"'
+# shellcheck disable=SC2016
+check_gate 'quoted backtick substitution is read' 2 "${REPO_ROOT}" 'echo "`echo \"a b\"; git log --output=x -1`"'
+# shellcheck disable=SC2016
+check_gate 'plain quoted backtick git log stays allowed' 0 "${REPO_ROOT}" 'echo "`git log --format=\"%h %s\" -1`"'
+# shellcheck disable=SC2016
+check_gate 'unfinished substitution naming git is refused' 2 "${REPO_ROOT}" 'echo "$(git log -1"'
+# shellcheck disable=SC2016
+check_gate 'unfinished substitution naming nothing gated is allowed' 0 "${REPO_ROOT}" 'echo "$(true"'
+# shellcheck disable=SC2016
+check_gate 'case inside a quoted substitution naming git is refused' 2 "${REPO_ROOT}" 'echo "$(case a in a) git log --output=x -1;; esac)"'
+# shellcheck disable=SC2016
+check_gate 'the word case as an argument stays allowed' 0 "${REPO_ROOT}" 'echo "$(git log --grep case -1)"'
+# shellcheck disable=SC2016
+check_gate 'cd after a quoted substitution does not move it' 0 "${REPO_ROOT}" 'echo "$(git log -p -1)"; cd /tmp'
+# shellcheck disable=SC2016
+check_gate 'unfinished substitution does not skip the later checks' 2 "${REPO_ROOT}" $'strace git diff /dev/null .env; echo "$(case a in a) true;; esac)"'
+# shellcheck disable=SC2016
+check_gate 'apostrophe in a quoted default does not open a quote' 2 "${REPO_ROOT}" 'echo "${v:-it'\''s}"; echo "$(echo "a b"; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'quoted brace in a quoted pattern does not end it' 2 "${REPO_ROOT}" 'echo "${v#'\''}"'\''}$(echo "a b"; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'unfinished quoted expansion naming git is refused' 2 "${REPO_ROOT}" 'echo "${v:-"$(true); git log -1'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'backslash in single quotes escapes nothing' 0 "${REPO_ROOT}" 'echo "$(echo '\''\'\''; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'escaped quote in a substitution opens nothing' 0 "${REPO_ROOT}" 'echo "$(echo \"; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'unfinished quoted backtick naming git is refused' 2 "${REPO_ROOT}" 'echo "`git log -1"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'one backtick body does not run into the next' 2 "${REPO_ROOT}" 'echo "`echo a` `git log --output=x -1`"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'escaped backtick nests inside a quoted backtick' 2 "${REPO_ROOT}" 'echo "`echo \`git log --output=x -1\``"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'escaped quote in a backtick body is a live quote' 0 "${REPO_ROOT}" 'echo "`echo \"; git log --output=x -1 \"`"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'later cd is matched to its own position' 2 "${REPO_ROOT}" 'true; true; true; true; cd /tmp; echo "$(git log -p -1)"; echo a b c d e f'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'nested expansion in a substitution stays allowed' 0 "${REPO_ROOT}" 'echo "$(echo ${a:-${b:-x}}; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'quoted brace in an expansion does not end it' 0 "${REPO_ROOT}" 'echo "$(echo ${v:-"}"}; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'single quoted brace in a pattern does not end it' 0 "${REPO_ROOT}" 'echo "$(echo ${v#'\''}'\''}; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'unfinished quote in a pattern is refused' 2 "${REPO_ROOT}" 'echo "${v#'\''x}$(git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'expansion does not stop the search' 2 "${REPO_ROOT}" 'echo ${a}; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'backtick inside a substitution stays allowed' 0 "${REPO_ROOT}" 'echo "$(echo `date`; git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'paren inside a backtick does not end a substitution' 2 "${REPO_ROOT}" 'echo "$(echo `echo )`; git log --output=x -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'closed subshell does not hold a substitution open' 0 "${REPO_ROOT}" 'echo "$( (true); git log -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'case after a separator and a space is refused' 2 "${REPO_ROOT}" 'echo "$(true; case a in a) git log --output=x -1;; esac)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'case in a nested substitution is refused' 2 "${REPO_ROOT}" 'echo "$(echo "$(case a in a) true;; esac)" ; git log --output=x -1)"'
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'case in a nested expansion is refused' 2 "${REPO_ROOT}" 'echo "$(echo "${v:-$(case a in a) true;; esac)}"; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'rest of a here-document opening line is searched' 2 "${REPO_ROOT}" $'cat <<EOF; echo "$(git log --output=x -1)"\nbody\nEOF'
+# shellcheck disable=SC2016
+check_gate 'here-document runs to its delimiter' 0 "${REPO_ROOT}" $'echo "$(cat <<EOF\ntext\n(\nEOF\ngit log -1)"'
+# shellcheck disable=SC2016
+check_gate 'finished here-document is not looked for again' 0 "${REPO_ROOT}" $'echo "$(cat <<EOF\nx\nEOF\ntrue\ngit log -1)"'
+# shellcheck disable=SC2016
+check_gate 'unfinished here-document in a substitution is refused' 2 "${REPO_ROOT}" $'echo "$(cat <<EOF\ngit log -1)"'
+# shellcheck disable=SC2016
+check_gate 'substitution naming nothing gated is not read alone' 0 "${REPO_ROOT}" 'echo "$($EDITOR --version)"'
+# shellcheck disable=SC2016
+check_gate 'apostrophe in a quoted default stays allowed' 0 "${REPO_ROOT}" 'echo "${v:-it'\''s}" "$(git log -1)"'
+# shellcheck disable=SC2016
+check_gate 'backtick text is not read as the substitution around it' 0 "${REPO_ROOT}" 'echo "$(echo `true;case x`; git log -1)"'
 finish

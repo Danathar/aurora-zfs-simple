@@ -37,3 +37,14 @@
 # differently.
 .claude/hooks/gate-git-diff.sh	==	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
 .claude/hooks/gate-git-diff.sh	&&	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+# Both arrays are appended to before anything reads them, and an array cannot
+# arrive from the environment, so dropping the empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	word_ends=() # where in the string each word was ended
+# The same for the positions of recorded substitutions.
+.claude/hooks/gate-git-diff.sh	delete	substitution_starts=()
+# An unfinished backtick has already moved the reader to the end of the string,
+# so every caller fails there whatever this status says.
+.claude/hooks/gate-git-diff.sh	return 1	skip_backtick body || { refuse_unended "${record}" "${start}"; return 1; }
+# Only a saving: with no double quote nothing is recorded, so searching such a
+# string anyway changes no verdict on a command bash can run.
+.claude/hooks/gate-git-diff.sh	&&	if [[ "${command_string}" == *'"'* ]] && [[ "${command_string}" == *'$('* || "${command_string}" == *'`'* ]]; then
