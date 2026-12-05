@@ -3742,7 +3742,7 @@ mutation "flock's -c/--command handing its argument to a shell" \
     "flock /tmp/l -c 'cat ./cosign.key'"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "refusing a relocated diff before its operands are counted" \
-    '((diff_relocated)) && refuse "${MOVED_MSG}"' 'false' \
+    '((diff_relocated || worktree_moved)) && refuse "${MOVED_MSG}"' 'false' \
     "git -C /etc diff HEAD~1"
 mutation "noglob among the wrappers Claude Code's matcher steps over" \
     'nohup | noglob | nice' 'nohup | nice' \
