@@ -3404,6 +3404,57 @@ if [[ "${command_string}" == *'"'* ]] && [[ "${command_string}" == *'$('* || "${
   done
 fi
 
+# A second reading of the same substitutions, from the split words, where
+# line continuations are already gone. The reader above can lose its place
+# (a `#` it takes for a comment, a here-document or case it misreads), and
+# this one does not share those guesses, so either one refusing is enough.
+# Its own blind spot, an inner quote ending the word early, is the reader's.
+has_double_quoted_substitution() {
+  local text="$1" quote='' i ch next
+  for ((i = 0; i < ${#text}; i++)); do
+    ch="${text:i:1}"
+    next="${text:i+1:1}"
+    # shellcheck disable=SC2016 # match the literal substitution opener
+    if [[ "${quote}" == "'" ]]; then
+      [[ "${ch}" == "'" ]] && quote=''
+    elif [[ "${ch}" == $'\\' ]]; then
+      # In double quotes a backslash before an ordinary character remains
+      # literal, but that character cannot change quote or substitution state.
+      ((i++))
+    elif [[ -z "${quote}" && "${ch}${next}" == "\$'" ]]; then
+      # $'...' has backslash escapes, \' included: skip to its real end.
+      for ((i += 2; i < ${#text}; i++)); do
+        [[ "${text:i:1}" == "'" ]] && break
+        [[ "${text:i:1}" == $'\\' ]] && ((i++))
+      done
+    elif [[ "${ch}" == '"' ]]; then
+      if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
+    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
+      quote="'"
+    elif [[ "${quote}" == '"' ]] && { [[ "${ch}" == '`' ]] || [[ "${ch}${next}" == '$(' ]]; }; then
+      substitution_text="${text:i}"
+      return 0
+    fi
+  done
+  return 1
+}
+for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
+  text="${raw_words[idx]}"
+  if has_double_quoted_substitution "${text}"; then
+    unquote_word "${substitution_text}"
+    # A # that was quoted must not become a comment once the quotes are gone.
+    unquoted="${unquoted//'#'/_}"
+    if mentions_gated_command "${unquoted}"; then
+      # A `cd` earlier in the string moves the shell before the substitution.
+      moved=''
+      for ((pos = 0; pos < idx; pos++)); do
+        ((${moves_dir[pos]:-0})) && moved='cd / && '
+      done
+      refuse_if_refused_alone 'quoted substitution' "${moved}echo ${unquoted}"
+    fi
+  fi
+done
+
 # The commands of the string, each as its word indices. A `$(...)` or a
 # backtick substitution is a command of its own, and the command around it
 # goes on after it, the way the name scan reads it: in `setarch x86_64

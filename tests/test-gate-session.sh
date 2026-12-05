@@ -96,7 +96,9 @@ check_gate 'nested quotes in a parameter default are tracked' 2 "${REPO_ROOT}" '
 # shellcheck disable=SC2016
 check_gate 'quoted backtick substitution is read' 2 "${REPO_ROOT}" 'echo "`echo \"a b\"; git log --output=x -1`"'
 # shellcheck disable=SC2016
-check_gate 'plain quoted backtick git log stays allowed' 0 "${REPO_ROOT}" 'echo "`git log --format=\"%h %s\" -1`"'
+# Refused since the word-based reading was kept beside the reader: it sees the
+# escaped quotes as live and stops at them. Stricter, per AGENTS.md.
+check_gate 'plain quoted backtick git log with escaped quotes is refused' 2 "${REPO_ROOT}" 'echo "`git log --format=\"%h %s\" -1`"'
 # shellcheck disable=SC2016
 check_gate 'unfinished substitution naming git is refused' 2 "${REPO_ROOT}" 'echo "$(git log -1"'
 # shellcheck disable=SC2016
@@ -165,4 +167,46 @@ check_gate 'substitution naming nothing gated is not read alone' 0 "${REPO_ROOT}
 check_gate 'apostrophe in a quoted default stays allowed' 0 "${REPO_ROOT}" 'echo "${v:-it'\''s}" "$(git log -1)"'
 # shellcheck disable=SC2016
 check_gate 'backtick text is not read as the substitution around it' 0 "${REPO_ROOT}" 'echo "$(echo `true;case x`; git log -1)"'
+# The reader of quoted substitutions can lose its place; the word-based
+# reading kept beside it still refuses each of these.
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+check_gate 'escaped space before a hash is not a comment' 2 "${REPO_ROOT}" 'echo \ #; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'hash after a substitution is not a comment' 2 "${REPO_ROOT}" 'echo $(true)#; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'hash in a regex group is not a comment' 2 "${REPO_ROOT}" '[[ x =~ (#) ]]; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'hash after a line continuation is not a comment' 2 "${REPO_ROOT}" $'echo a\\\n#; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'tab before a plain here-document delimiter does not end it' 2 "${REPO_ROOT}" $'cat <<EOF\n\tEOF\n"\nEOF\necho "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'arithmetic shift is not a here-document' 2 "${REPO_ROOT}" $'((x=1<<2))\n: "\n2\n"; echo "$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'case after if does not end a substitution' 2 "${REPO_ROOT}" 'echo "$(if case a in a) true;; esac; then :; fi; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'case after time does not end a substitution' 2 "${REPO_ROOT}" 'echo "$(time case a in a) true;; esac; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'line continuation inside a substitution opener is joined' 2 "${REPO_ROOT}" $'echo "$\\\n(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'ANSI-C quote inside an expansion does not hide a substitution' 2 "${REPO_ROOT}" $'echo ${v:-$\'\\\'\'}; echo "$(git log --output=x -1)" #\'}'
+# The same refusals with the reader blinded by an escaped space before a hash,
+# so the word-based reading is the only one that sees them.
+# shellcheck disable=SC2016,SC1003 # input to the hook, not run here
+blind='echo \ #; '
+# shellcheck disable=SC2016
+check_gate 'word reading: single quoted literal then live substitution' 2 "${REPO_ROOT}" "${blind}"'printf %s '\''literal'\''"$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: apostrophe in double quotes' 2 "${REPO_ROOT}" "${blind}"'printf %s "it'\''s $(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: escaped backslash then live substitution' 2 "${REPO_ROOT}" "${blind}"'printf %s "\\$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: outside session quoted substitution' 2 "${WORK}" "${blind}"'echo "$(git log -p -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: cd before quoted substitution moves it' 2 "${REPO_ROOT}" "${blind}"'cd /tmp && echo "$(git log -p -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: quoted hash does not comment out a substitution' 2 "${REPO_ROOT}" "${blind}"'echo "$(echo '\''#'\''; git log --output=x -1)"'
+# shellcheck disable=SC2016,SC1003 # the backslash is input to the hook, not an escape
+check_gate 'word reading: ANSI-C quoted apostrophe' 2 "${REPO_ROOT}" "${blind}"'echo $'\''\'\'''\''"$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'word reading: backtick substitution' 2 "${REPO_ROOT}" "${blind}"'echo "`git log --output=x -1`"'
 finish
