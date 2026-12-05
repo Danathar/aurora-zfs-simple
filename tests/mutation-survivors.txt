@@ -35,3 +35,12 @@
 # differently.
 .claude/hooks/gate-git-diff.sh	==	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
 .claude/hooks/gate-git-diff.sh	&&	*) [[ "${text:j:1}" == '`' ]] && heredoc_rereads+=("${text:j+1}") ;;
+#
+# The same latch, set where systemd-run, bwrap, nsenter or flatpak-spawn is
+# found, for the same reason: `cd / || cmd` is refused as `cd / && cmd` is.
+.claude/hooks/gate-git-diff.sh	&&	systemd-run | bwrap | nsenter | flatpak-spawn) moved='cd / && ' ;;
+#
+# array_opens is only ever set by index and read with a default, and an
+# array cannot arrive from the environment, so dropping its empty
+# declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	array_opens=() # 1 at the `(` of an array assignment (`x=(...)`)

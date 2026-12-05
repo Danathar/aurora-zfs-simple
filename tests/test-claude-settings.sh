@@ -3480,6 +3480,39 @@ corpus_row allow "5 option: a cd and an echo name no git" 'cd /tmp && echo hi'
 corpus_row refuse "5 option: env -C behind prlimit" 'prlimit --nofile=64 env -C /tmp git diff -- x .env'
 corpus_row allow "5 option: a plain wrapper behind prlimit" 'prlimit --nofile=64 timeout 5 git diff HEAD'
 corpus_row refuse "5 option: unshare --r is --root" 'unshare -r --r=/tmp git diff -- x .env'
+# Once the directory has moved, git loads the configuration of the repository
+# it lands in, so every git command there is refused, not only the
+# two-operand diff (#565). A `cd` inside a subshell still ends with it.
+corpus_row refuse "5 option: git diff with no operand after a cd" 'cd /tmp && git diff'
+corpus_row refuse "5 option: git status after a cd" 'cd /tmp && git status'
+corpus_row refuse "5 option: git ls-files after a cd" 'cd /tmp; git ls-files'
+corpus_row allow "5 option: git status after a subshell's cd" '(cd /tmp); git status'
+# systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
+# directory of their own, so it is read as after a cd, behind another
+# wrapper too.
+corpus_row refuse "5 option: systemd-run behind timeout" 'timeout 5 systemd-run --user -P git log -1'
+corpus_row refuse "5 option: bwrap with no --chdir" 'bwrap --bind / / git status'
+# A command substitution inside double quotes still runs. The reading with
+# the double quotes taken out keeps single quotes, backslash escapes, and a
+# `'` or `#` inside double quotes from hiding it.
+corpus_row allow "4 name: a single-quoted double-quoted substitution is text" \
+    "printf '%s\\n' '\"\$(git log --output=x -1)\"'"
+corpus_row refuse "4 name: an apostrophe before a double-quoted substitution" \
+    "echo \"it's \$(git log --output=x -1) it's\""
+corpus_row refuse "4 name: a hash before a double-quoted substitution" \
+    "echo \"# \$(git log --output=x -1)\""
+corpus_row refuse "4 name: an escaped quote before a double-quoted substitution" \
+    "echo \"\\\"\" \"\$(git log --output=x -1)\""
+corpus_row refuse "4 name: a double-quoted backtick substitution" \
+    'echo "`git status; git log --output=x -1`"'
+corpus_row allow "4 name: a here-document fed to cat in double quotes is text" \
+    $'echo "$(cat <<\'EOF\'\nIt\'s about git log --output=x -1 (see #1).\nEOF\n)"'
+corpus_row refuse "4 name: a here-document fed to a shell in double quotes is read" \
+    $'echo "$(sh <<\'EOF\'\ngit log --output=x -1\nEOF\n)"'
+corpus_row allow "4 name: array values are not command names" \
+    'x=(a "$(git log -1)" b)'
+corpus_row refuse "4 name: an array value's substitution is still read" \
+    'x=(a $(git log --output=x -1))'
 
 # An unquoted here-document body is read as shell once more, with its quotes:
 # the apostrophes in it are text to bash, but the substitution still runs.
@@ -3534,6 +3567,30 @@ else
         "found ${corpus_refused} refuse and ${corpus_allowed} allow rows" \
         "expected at least 100 and 20; a shrunken table passes vacuously"
 fi
+
+# 10e'. the session's directory. The Bash tool keeps a `cd` from an earlier
+# call and reports where it is as the payload's `cwd`, so a command that names
+# no `cd` can still start outside the checkout. A subdirectory of the checkout
+# is still the checkout; a directory outside it, or one that does not exist,
+# is read as a `cd` out of it, by every scan and by the reading of a command
+# handed to another shell.
+cwd_payload() { jq -nc --arg c "$1" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}'; }
+SESSION_OUTSIDE="$(mktemp -d)"
+for cwd_case in "allow	${REPO_ROOT}	git log -1" \
+    "allow	${REPO_ROOT}/tests	git log -1" \
+    "refuse	${SESSION_OUTSIDE}	git log -1" \
+    "refuse	${SESSION_OUTSIDE}	git status" \
+    "refuse	${SESSION_OUTSIDE}	bash -n notes.sh" \
+    "refuse	${SESSION_OUTSIDE}	sh -c 'echo hi; git log -1'" \
+    "refuse	${SESSION_OUTSIDE}/no-such-dir	git log -1"; do
+    IFS=$'\t' read -r cwd_want cwd_dir cwd_command <<<"${cwd_case}"
+    run_pre "$(cwd_payload "${cwd_command}" "${cwd_dir}")"
+    cwd_status=0
+    [[ "${cwd_want}" == refuse ]] && cwd_status=2
+    assert_eq "session cwd ${cwd_dir#"${REPO_ROOT}"}: ${cwd_want} ${cwd_command}" \
+        "${cwd_status}" "${PRE_STATUS}"
+done
+rm -rf "${SESSION_OUTSIDE}"
 
 # 10f. the shapes the corpus names that this repository cannot reach, recorded
 # rather than left undecided. The issue lists `-p`, `-W`, `--pdbcls` and
