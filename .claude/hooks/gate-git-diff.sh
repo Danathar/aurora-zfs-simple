@@ -2854,23 +2854,14 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # operands turn out unresolved; `path_inside_worktree` and the
     # two-operand test below still run for a plain relocation-free
     # `git diff` that later turns out unresolved some other way.
-    -C | --work-tree | --namespace | --super-prefix)
-      repo_relocated=1
+    -C | --work-tree | --namespace | --super-prefix | --attr-source)
+      [[ "${word}" == --attr-source ]] || repo_relocated=1
       diff_relocated=1
       skip_git_option_value=1
       continue
       ;;
-    --work-tree=* | --namespace=* | --super-prefix=*)
-      repo_relocated=1
-      diff_relocated=1
-      continue
-      ;;
-    --attr-source)
-      diff_relocated=1
-      skip_git_option_value=1
-      continue
-      ;;
-    --attr-source=*)
+    --work-tree=* | --namespace=* | --super-prefix=* | --attr-source=*)
+      [[ "${word}" == --attr-source=* ]] || repo_relocated=1
       diff_relocated=1
       continue
       ;;
