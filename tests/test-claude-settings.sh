@@ -3491,6 +3491,17 @@ corpus_row refuse "4 name: an unquoted body's substitution past text apostrophes
 corpus_row refuse "4 name: an unterminated body's substitution past text apostrophes" \
     $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\n'
 
+# Literal substitution syntax is data; live double-quoted substitutions run.
+# shellcheck disable=SC2016 # commands are input to the gate, not run here
+corpus_row allow "quoted substitution: single-quoted literal" \
+    'printf "%s\n" '\''"$(git log --output=x -1)"'\'''
+# shellcheck disable=SC2016
+corpus_row allow "quoted substitution: escaped dollar" \
+    'printf "%s\n" "\$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+corpus_row refuse "quoted substitution: executable command" \
+    'printf "%s\n" "$(git log --output=x -1)"'
+
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
 corpus_refused=0

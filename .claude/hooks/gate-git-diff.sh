@@ -3223,11 +3223,35 @@ unlisted_program_refusal() {
   done
 }
 
-# Double-quoted substitutions still execute. Re-read their unquoted contents
-# through the same gate so safe captures remain allowed and writes are refused.
+# Double-quoted substitutions still execute. Ignore substitution spellings
+# inside single quotes or escaped by a backslash before re-reading the word.
+has_double_quoted_substitution() {
+  local text="$1" quote='' escaped=0 i ch next
+  for ((i = 0; i < ${#text}; i++)); do
+    ch="${text:i:1}"
+    next="${text:i+1:1}"
+    # shellcheck disable=SC2016 # match the literal substitution opener
+    if ((escaped)); then
+      escaped=0
+    elif [[ "${quote}" == "'" ]]; then
+      [[ "${ch}" == "'" ]] && quote=''
+    elif [[ "${ch}" == $'\\' ]]; then
+      if [[ -z "${quote}" || "${next}" == [\$'`'"'"$'\\'] ]]; then
+        escaped=1
+      fi
+    elif [[ "${ch}" == '"' ]]; then
+      if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
+    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
+      quote="'"
+    elif [[ "${quote}" == '"' ]] && { [[ "${ch}" == '`' ]] || [[ "${ch}${next}" == '$(' ]]; }; then
+      return 0
+    fi
+  done
+  return 1
+}
 for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
   text="${raw_words[idx]}"
-  if [[ "${text}" == *'"'* && ( "${text}" == *"\$("* || "${text}" == *'`'* ) ]]; then
+  if has_double_quoted_substitution "${text}"; then
     unquote_word "${text}"
     if mentions_gated_command "${unquoted}"; then
       refuse_if_refused_alone 'quoted substitution' "echo ${unquoted}"
