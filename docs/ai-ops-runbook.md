@@ -78,7 +78,9 @@ explanation lives; the first thing to do is what to try before reading a log.
 
 An issue titled `Unattended run failed: <workflow>` comes from `auto-issues.yml`
 when the image build on `main` (scheduled or after a push), the nightly check,
-or the boot test that follows a build of `main` fails. Its body names the run
+or the boot test that follows a build of `main` fails. A scheduled run that ends
+cancelled counts as a failure, because a job stopped at its time limit ends that
+way; a cancelled push or boot test run does not. Its body names the run
 and the first step to take; while it is open, later failures add comments to
 it. Close it by hand once the cause is fixed.
 

@@ -16,12 +16,13 @@
 #
 #   1. The decision. A first failure opens one issue; a failure while that issue
 #      is open comments on it; an issue anyone but the Actions bot opened never
-#      counts as "that issue", whatever its title or body; and a green,
-#      cancelled, pull-request, dispatched, non-default-branch or fork run does
-#      nothing at all, not even a read. If the dedupe broke, a red nightly run
-#      would open a new issue every day. If the author check broke, a stranger's
-#      issue would swallow every report. If the guards broke, every pull
-#      request's red build would.
+#      counts as "that issue", whatever its title or body; a scheduled run that
+#      ends cancelled, as one stopped at a time limit does, counts as a failure;
+#      and a green, cancelled unscheduled, pull-request, dispatched,
+#      non-default-branch or fork run does nothing at all, not even a read. If
+#      the dedupe broke, a red nightly run would open a new issue every day. If
+#      the author check broke, a stranger's issue would swallow every report. If
+#      the guards broke, every pull request's red build would.
 #
 #   2. No label, ever. `gh issue create --label` is how this would start handing
 #      an issue the authority an external system reads from labels
@@ -260,26 +261,59 @@ assert_eq "and the body reads every one of them (gh reads GH_TOKEN itself)" "" "
 # The job-level `if:` is a filter in front of the step's own conclusion check.
 # A conclusion the step reports but the filter drops never reaches the step,
 # so timed_out would go silent with every case below still green. The filter
-# must name exactly the conclusions the step's first `case` accepts.
+# is therefore evaluated, by the && / || / == rules Actions uses, for every
+# conclusion against every event: it must admit the three failures whatever
+# started the run, and cancelled only when a schedule did.
 IF_EXPR="$(wf '.jobs.report.if // ""')"
-if_conclusions=""
-if_bad=""
-while IFS= read -r term; do
-    term="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"${term}")"
-    if [[ "${term}" =~ ^github\.event\.workflow_run\.conclusion\ ==\ \'([a-z_]+)\'$ ]]; then
-        if_conclusions+="${BASH_REMATCH[1]}"$'\n'
-    else
-        if_bad+="[${term}] "
-    fi
-done <<<"${IF_EXPR//||/$'\n'}"
-assert_eq "the job's if: is only conclusion == '...' terms joined by ||" "" "${if_bad}"
-step_conclusions="$(awk '/case "\$\{CONCLUSION\}" in/ { getline; print; exit }' "${STEP}" |
-    sed -E 's/^[[:space:]]+//; s/\).*//' | tr '|' '\n')"
-assert_eq "the step's own conclusion check accepts failure, timed_out and startup_failure" \
-    "failure startup_failure timed_out" "$(LC_ALL=C sort <<<"${step_conclusions}" | xargs)"
-assert_eq "the job's if: admits exactly the conclusions the step reports" \
-    "$(LC_ALL=C sort <<<"${step_conclusions}" | xargs)" \
-    "$(LC_ALL=C sort <<<"${if_conclusions}" | xargs)"
+admitted="$("${WORKFLOW_PYTHON}" -B - "${IF_EXPR}" 2>"${TMP_ROOT}/if.err" <<'PY'
+import re, sys
+
+expr = sys.argv[1]
+token = re.compile(r"\s*(\(|\)|&&|\|\||==|!=|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*)")
+words, pos = [], 0
+while pos < len(expr.rstrip()):
+    found = token.match(expr, pos)
+    if not found:
+        sys.exit(f"unmodelled expression at {expr[pos:]!r}")
+    words.append(found.group(1))
+    pos = found.end()
+python = []
+for word in words:
+    if word in ("&&", "||"):
+        python.append({"&&": "and", "||": "or"}[word])
+    elif word in ("(", ")", "==", "!="):
+        python.append(word)
+    elif word.startswith("'"):
+        python.append(repr(word[1:-1]))
+    elif word in ("github.event.workflow_run.conclusion", "github.event.workflow_run.event"):
+        python.append(word.rsplit(".", 1)[1])
+    else:
+        sys.exit(f"unmodelled word {word!r}")
+code = " ".join(python)
+
+for conclusion in ("action_required", "cancelled", "failure", "neutral", "skipped",
+                   "stale", "startup_failure", "success", "timed_out"):
+    for event in ("pull_request", "push", "schedule", "workflow_dispatch", "workflow_run"):
+        if eval(code, {"conclusion": conclusion, "event": event}):
+            print(f"{conclusion}:{event}")
+PY
+)"
+assert_eq "the job's if: uses only expression forms this test models" "" "$(cat "${TMP_ROOT}/if.err")"
+expected_admitted="$(
+    for event in pull_request push schedule workflow_dispatch workflow_run; do
+        printf '%s\n' "failure:${event}" "startup_failure:${event}" "timed_out:${event}"
+    done
+    printf '%s\n' "cancelled:schedule"
+)"
+assert_eq "the job's if: admits the three failures, and cancelled for a scheduled run only" \
+    "$(LC_ALL=C sort <<<"${expected_admitted}")" "$(LC_ALL=C sort <<<"${admitted}")"
+step_conclusions="$(awk '
+    /case "\$\{CONCLUSION\}" in/ { inside = 1; next }
+    inside && /^[[:space:]]*esac/ { exit }
+    inside && /^[[:space:]]*[a-z_|]+\)/ { sub(/^[[:space:]]*/, ""); sub(/\).*/, ""); print }
+' "${STEP}" | tr '|' '\n')"
+assert_eq "the step's own conclusion check names failure, timed_out, startup_failure and cancelled" \
+    "cancelled failure startup_failure timed_out" "$(LC_ALL=C sort <<<"${step_conclusions}" | xargs)"
 
 # Two failures of one workflow minutes apart are serialised so the second sees
 # the issue the first opened. A group keyed on anything but the watched
@@ -442,6 +476,7 @@ assert_contains "the body names the commit" \
 assert_contains "the body lists the job that failed" \
     "${body}" "- Build and push image"
 assert_contains "and the job that timed out" "${body}" "- Slow sibling"
+assert_contains "and, in a scheduled run, the job that was cancelled" "${body}" "- Cancelled sibling"
 assert_contains "the jobs lookup pages through every job" \
     "$(grep '^api ' "${dir}/gh-calls")" "--paginate"
 assert_contains "the body says how the run ended, on which branch, started by what" \
@@ -449,7 +484,6 @@ assert_contains "the body says how the run ended, on which branch, started by wh
 assert_contains "and links the workflow that opened it" \
     "${body}" "[auto-issues.yml](https://github.com/Danathar/aurora-zfs-simple/blob/main/.github/workflows/auto-issues.yml)"
 assert_not_contains "and not a job that succeeded" "${body}" "- Shell tests"
-assert_not_contains "and not a job that was merely cancelled" "${body}" "- Cancelled sibling"
 assert_contains "for the build, the first step is AGENTS.md's akmod skew section" \
     "${body}" "/blob/main/AGENTS.md#dominant-failure-mode-kernel--zfs-akmod-skew"
 assert_contains "and it says pinning needs a maintainer decision" \
@@ -479,6 +513,26 @@ assert_eq "a run that never started opens an issue" "1" "$(calls "${dir}" 'issue
 assert_contains "that says it never started" \
     "$(cat "${dir}/create-body")" "**Build container image** startup_failure on"
 
+# --- a scheduled run that ends cancelled is a failure too --------------------
+# A job stopped at its timeout-minutes ends cancelled, and so does its run.
+
+dir="$(new_case scheduled-cancelled)"
+jq -n '{jobs: [{name: "Hung job", conclusion: "cancelled"}]}' >"${dir}/jobs.json"
+run_step "${dir}" CONCLUSION=cancelled RUN_EVENT=schedule
+assert_eq "a cancelled scheduled run exits cleanly" "0" "$(cat "${dir}/status")"
+assert_eq "and opens an issue" "1" "$(calls "${dir}" 'issue create')"
+assert_contains "that says it was cancelled" \
+    "$(cat "${dir}/create-body")" "**Build container image** cancelled on"
+assert_contains "and names the cancelled job" "$(cat "${dir}/create-body")" "- Hung job"
+
+dir="$(new_case scheduled-cancelled-again)"
+jq -n '[{number: 52, title: "Unattended run failed: Nightly compliance",
+         author: {login: "app/github-actions", is_bot: true}, body: ""}]' >"${dir}/issues.json"
+run_step "${dir}" WORKFLOW_NAME="Nightly compliance" CONCLUSION=cancelled
+assert_contains "a cancelled scheduled run comments on the open issue" \
+    "$(cat "${dir}/comment-body")" "**Nightly compliance** failed again (cancelled)."
+assert_eq "and closes nothing" "0" "$(calls "${dir}" 'issue close')"
+
 # --- a push to the default branch counts ------------------------------------
 
 dir="$(new_case push)"
@@ -486,6 +540,13 @@ run_step "${dir}" RUN_EVENT=push
 assert_eq "a failed push-triggered run opens an issue" "1" "$(calls "${dir}" 'issue create')"
 assert_contains "that says a push started it" \
     "$(cat "${dir}/create-body")" "started by \`push\`"
+
+dir="$(new_case push-cancelled-job)"
+jq -n '{jobs: [{name: "Build and push image", conclusion: "failure"},
+               {name: "Cancelled sibling", conclusion: "cancelled"}]}' >"${dir}/jobs.json"
+run_step "${dir}" RUN_EVENT=push
+assert_not_contains "a push run does not list a job that was merely cancelled" \
+    "$(cat "${dir}/create-body")" "- Cancelled sibling"
 
 # --- the boot test, started by a build's completion, counts ------------------
 
@@ -666,7 +727,11 @@ expect_nothing() {
 }
 
 expect_nothing "a successful run" CONCLUSION=success
-expect_nothing "a cancelled run" CONCLUSION=cancelled
+expect_nothing "a cancelled push run" CONCLUSION=cancelled RUN_EVENT=push
+expect_nothing "a cancelled pull request run" CONCLUSION=cancelled RUN_EVENT=pull_request
+expect_nothing "a cancelled dispatched run" CONCLUSION=cancelled RUN_EVENT=workflow_dispatch
+expect_nothing "a cancelled boot test a build started" \
+    CONCLUSION=cancelled WORKFLOW_NAME="Boot test" RUN_EVENT=workflow_run
 expect_nothing "a skipped run" CONCLUSION=skipped
 expect_nothing "a pull request run" RUN_EVENT=pull_request
 expect_nothing "a manually dispatched run" RUN_EVENT=workflow_dispatch

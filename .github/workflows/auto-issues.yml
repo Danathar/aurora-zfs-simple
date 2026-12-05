@@ -47,6 +47,12 @@ name: Auto issues
 # is looking at the check, and a fork's run is not ours. A dispatched run is
 # not either: whoever dispatched it is watching it.
 #
+# A scheduled run that ends `cancelled` is reported as well. A job stopped at
+# its `timeout-minutes` ends that way, so a check that hangs every night would
+# otherwise never be seen. A scheduled run stopped by hand, or replaced while
+# it waited in a concurrency group, is reported too. A cancelled run of any
+# other kind is not: a newer push replacing an older run ends it that way.
+#
 # One open issue per workflow, found by the hidden marker in its body (or by its
 # exact title, if someone edited the body). It must also have been opened by
 # the Actions bot: the repository is public, and anyone can open an issue with
@@ -90,7 +96,9 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'failure' ||
       github.event.workflow_run.conclusion == 'timed_out' ||
-      github.event.workflow_run.conclusion == 'startup_failure'
+      github.event.workflow_run.conclusion == 'startup_failure' ||
+      (github.event.workflow_run.conclusion == 'cancelled' &&
+      github.event.workflow_run.event == 'schedule')
     # A handful of gh calls. Recorded as untracked in
     # .github/auto-qa-tuning.json: it runs its step only after a failure.
     timeout-minutes: 5
@@ -120,6 +128,13 @@ jobs:
 
           case "${CONCLUSION}" in
             failure|timed_out|startup_failure) ;;
+            cancelled)
+              # A job stopped at its time limit ends the run this way.
+              if [ "${RUN_EVENT}" != "schedule" ]; then
+                echo "Run was started by '${RUN_EVENT}' and cancelled; only a scheduled run is reported for that."
+                exit 0
+              fi
+              ;;
             *) echo "Run concluded '${CONCLUSION}'; nothing to report."; exit 0 ;;
           esac
           case "${RUN_EVENT}" in
@@ -145,9 +160,15 @@ jobs:
           marker="<!-- auto-issues:workflow=${WORKFLOW_NAME} -->"
 
           # Which jobs failed. A lookup that fails must not lose the report.
+          # In a scheduled run a cancelled job counts: that is the one that
+          # ran out of time.
+          job_filter='.conclusion == "failure" or .conclusion == "timed_out"'
+          if [ "${RUN_EVENT}" = "schedule" ]; then
+            job_filter="${job_filter} or .conclusion == \"cancelled\""
+          fi
           failed_jobs="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
             --paginate \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "- " + .name' \
+            --jq ".jobs[] | select(${job_filter}) | \"- \" + .name" \
             2>/dev/null)" || failed_jobs=""
           if [ -z "${failed_jobs}" ]; then
             failed_jobs="- (could not be read from the Actions API; open the run)"
