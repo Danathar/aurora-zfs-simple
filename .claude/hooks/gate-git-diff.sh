@@ -3227,7 +3227,7 @@ unlisted_program_refusal() {
 # through the same gate so safe captures remain allowed and writes are refused.
 for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
   text="${raw_words[idx]}"
-  if [[ "${text}" == *'"'* && ( "${text}" == *'$('* || "${text}" == *'`'* ) ]]; then
+  if [[ "${text}" == *'"'* && ( "${text}" == *"\$("* || "${text}" == *'`'* ) ]]; then
     unquote_word "${text}"
     if mentions_gated_command "${unquoted}"; then
       refuse_if_refused_alone 'quoted substitution' "echo ${unquoted}"
