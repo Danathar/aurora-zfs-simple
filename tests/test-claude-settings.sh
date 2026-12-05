@@ -3553,6 +3553,54 @@ else
         "expected at least 100 and 20; a shrunken table passes vacuously"
 fi
 
+# 10e'. the session's directory. The Bash tool keeps a `cd` from an earlier
+# call and reports where it is as the payload's `cwd`, so a command that names
+# no `cd` can still run in another repository (#565). The checkout and its
+# plain subdirectories load the checkout's configuration. A directory outside
+# it, a missing one, and a repository nested inside it are read as a `cd` out
+# of the checkout, by every scan and by the reading of a command handed to
+# another shell. A scratch checkout holds the nested repository.
+SESSION_ROOT="${WORK}/session"
+SESSION_CHECKOUT="${SESSION_ROOT}/checkout"
+SESSION_OUTSIDE="${SESSION_ROOT}/outside"
+mkdir -p "${SESSION_CHECKOUT}/sub" "${SESSION_CHECKOUT}/nested/deeper" "${SESSION_OUTSIDE}"
+cp -R "${REPO_ROOT}/.claude" "${SESSION_CHECKOUT}/.claude"
+git init -q "${SESSION_CHECKOUT}"
+git init -q "${SESSION_CHECKOUT}/nested"
+ln -s "${SESSION_OUTSIDE}" "${SESSION_CHECKOUT}/link-out"
+
+# session_row VERDICT DIR COMMAND: DIR is the payload's `cwd`.
+session_row() {
+    local want=0 payload status=0
+    [[ "$1" == refuse ]] && want=2
+    payload="$(jq -nc --arg c "$3" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')"
+    printf '%s' "${payload}" |
+        (cd "${SESSION_CHECKOUT}" && CLAUDE_PROJECT_DIR="${SESSION_CHECKOUT}" \
+            bash -c "${PRE_COMMAND}") >/dev/null 2>&1 || status=$?
+    assert_eq "session cwd ${2#"${SESSION_ROOT}/"}: $1 $3" "${want}" "${status}"
+}
+
+for session_command in "git diff" "git diff HEAD~1" "git status" "git ls-files" \
+    "git log -1" "git show" "(true); git log -1" "sh -c 'git status'" \
+    "bash -n notes.sh" "shellcheck notes.sh" "shellcheck - <notes.sh" \
+    $'cat <<EOF\nit\'s\nx $(git status)\nit\'s\nEOF'; do
+    session_row refuse "${SESSION_OUTSIDE}" "${session_command}"
+done
+for session_dir in "${SESSION_CHECKOUT}" "${SESSION_CHECKOUT}/sub"; do
+    session_row allow "${session_dir}" "git status"
+    session_row allow "${session_dir}" "git diff HEAD~1"
+    session_row allow "${session_dir}" "sh -c 'git status'"
+done
+session_row allow "${SESSION_CHECKOUT}" "git status; cd /tmp"
+session_row allow "${SESSION_CHECKOUT}" "(cd /tmp); git status"
+session_row refuse "${SESSION_CHECKOUT}" "cd /tmp; git diff"
+session_row refuse "${SESSION_CHECKOUT}/nested" "git status"
+session_row refuse "${SESSION_CHECKOUT}/nested/deeper" "git diff"
+session_row refuse "${SESSION_CHECKOUT}/link-out" "git status"
+session_row refuse "${SESSION_CHECKOUT}/no-such-dir" "git status"
+# The way back: a `cd` alone runs no git, so it is not refused from outside.
+session_row allow "${SESSION_OUTSIDE}" "cd ${SESSION_CHECKOUT}"
+
 # 10f. the shapes the corpus names that this repository cannot reach, recorded
 # rather than left undecided. The issue lists `-p`, `-W`, `--pdbcls` and
 # `--doctest-modules` for pytest and `-c`/`-m` for python, and the variables

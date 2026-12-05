@@ -344,7 +344,13 @@ the command name alone would have looked fine:
   the command, `env -C DIR`, or git's own `-C`, `--work-tree`,
   `--namespace`, `--super-prefix`, or `--attr-source` changes what a relative
   operand actually opens while the containment check still runs against the
-  checkout, so every operand can look local and not be.
+  checkout, so every operand can look local and not be. Git also runs programs
+  named by the configuration of the repository it lands in, so `git diff`,
+  `log`, `show`, `status` and `ls-files` are refused after a `cd`, `pushd` or
+  `popd`, after git's own relocating options (`--attr-source` refuses only
+  `diff`), and when an earlier call left the session outside the checkout or in
+  a repository nested inside it (the hook payload's `cwd`). Run `cd` back to
+  the checkout as a command of its own.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the
