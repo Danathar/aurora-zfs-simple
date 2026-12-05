@@ -3016,6 +3016,18 @@ corpus_row refuse "5 option: flock --command= is the same option" \
     "flock /tmp/l --command='cat ./cosign.key'"
 corpus_row refuse "5 option: cd before the command" \
     "cd /etc && git diff -- passwd shadow"
+# Repository configuration can run programs even without diff operands.
+corpus_row refuse "5 option: cd before a bare diff" "cd /tmp; git diff"
+corpus_row refuse "5 option: cd before a one revision diff" "cd /tmp; git diff HEAD~1"
+corpus_row refuse "5 option: pushd before status" "pushd /tmp; git status"
+corpus_row refuse "5 option: cd before ls-files" "cd /tmp; git ls-files"
+corpus_row refuse "5 option: cd before log" "cd /tmp; git log -1"
+corpus_row refuse "5 option: cd before show" "cd /tmp; git show"
+corpus_row refuse "5 option: git -C before status" "git -C /tmp status"
+corpus_row refuse "5 option: git -C before ls-files" "git -C /tmp ls-files"
+corpus_row allow "5 option: status in the checkout" "git status"
+corpus_row allow "5 option: ls-files in the checkout" "git ls-files"
+corpus_row allow "5 option: a subshell cd does not taint status" "(cd /tmp); git status"
 corpus_row refuse "5 option: cd before a shellcheck operand" \
     "cd /etc; shellcheck passwd"
 corpus_row refuse "5 option: cd before a file on shellcheck's stdin" \
