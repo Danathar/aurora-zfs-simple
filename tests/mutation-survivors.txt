@@ -25,6 +25,8 @@
 # its moved-directory latch at the `cd` whichever connector follows it, so
 # `cd / || cmd` and `cd / && cmd` are refused alike.
 .claude/hooks/gate-git-diff.sh	&&	-execdir | -okdir) moved='cd / && ' ;;
+# The same latch set where systemd-run is found, for the same reason.
+.claude/hooks/gate-git-diff.sh	&&	moved='cd / && '
 #
 # The backtick arm of add_heredoc_reread. A reread starting at the character
 # before a backtick already begins at the backtick, and reading from there

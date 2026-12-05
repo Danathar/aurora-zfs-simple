@@ -53,8 +53,11 @@ check_gate 'systemd-run refuses a gated command inside dash -c' 2 "${REPO_ROOT}"
 check_gate 'systemd-run permits true' 0 "${REPO_ROOT}" 'systemd-run true'
 # shellcheck disable=SC2016
 check_gate 'quoted hash does not comment out a live substitution' 2 "${REPO_ROOT}" 'echo "$(echo '\''#'\''; git log --output=x -1)"'
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC1003 # the backslash is input to the hook, not an escape
 check_gate 'ANSI-C quoted apostrophe does not hide a live substitution' 2 "${REPO_ROOT}" 'echo $'\''\'\'''\''"$(git log --output=x -1)"'
 # shellcheck disable=SC2016
+check_gate 'ANSI-C quoted text hides a double quote and substitution' 0 "${REPO_ROOT}" 'printf %s $'\''a"$(git log --output=x -1)'\'''
+# shellcheck disable=SC2016
 check_gate 'plain quoted git log substitution stays allowed' 0 "${REPO_ROOT}" 'echo "$(git log -1)"'
+check_gate 'systemd-run named later reads an earlier shell string as moved' 2 "${REPO_ROOT}" "sh -c 'git diff -- notes.txt .env' systemd-run"
 finish
