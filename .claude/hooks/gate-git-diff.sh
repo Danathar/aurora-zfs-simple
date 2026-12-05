@@ -2547,6 +2547,7 @@ skip_git_option_value=0
 in_shellcheck=0
 skip_shellcheck_option_value=0
 diff_relocated=0 # a git global option has moved this invocation's own paths
+repo_relocated=0 # a git global option may select a different repository
 # `cd`'s effect here is scoped the way bash itself scopes it: a `(...)`
 # subshell's or a `$(...)`/backtick substitution's own `cd` cannot reach
 # the shell around it, so `worktree_stack` saves `worktree_moved` at each
@@ -2643,6 +2644,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # A git global option belongs to the invocation it was written in, not to
     # a later one: `git -C sub status; git diff a b` is two commands.
     diff_relocated=0
+    repo_relocated=0
     # Unlike `in_git`, this does not latch past a command boundary. The
     # refusal below is about one command's own operands, so a path belonging
     # to some later command of the string is not its business.
@@ -2852,12 +2854,23 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # operands turn out unresolved; `path_inside_worktree` and the
     # two-operand test below still run for a plain relocation-free
     # `git diff` that later turns out unresolved some other way.
-    -C | --work-tree | --namespace | --super-prefix | --attr-source)
+    -C | --work-tree | --namespace | --super-prefix)
+      repo_relocated=1
       diff_relocated=1
       skip_git_option_value=1
       continue
       ;;
-    --work-tree=* | --namespace=* | --super-prefix=* | --attr-source=*)
+    --work-tree=* | --namespace=* | --super-prefix=*)
+      repo_relocated=1
+      diff_relocated=1
+      continue
+      ;;
+    --attr-source)
+      diff_relocated=1
+      skip_git_option_value=1
+      continue
+      ;;
+    --attr-source=*)
       diff_relocated=1
       continue
       ;;
@@ -2868,8 +2881,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # Git may load executable settings from a different repository even when
     # no file operands are present. Treat shell and git directory changes alike.
     case "${word}" in
-    diff | log | show | status | ls-files)
+    diff)
       ((diff_relocated || worktree_moved)) && refuse "${MOVED_MSG}"
+      ;;
+    log | show | status | ls-files)
+      ((repo_relocated || worktree_moved)) && refuse "${MOVED_MSG}"
       ;;
     *) ;;
     esac
