@@ -54,7 +54,7 @@ EXCLUDED_TARGETS=(
 
 # Script -> the test files (space separated, relative to the root) that run it.
 declare -A TESTS_FOR=(
-    [".claude/hooks/gate-git-diff.sh"]="tests/test-claude-settings.sh tests/test-gate-refusal-corpus.sh tests/test-gate-refusal-docs.sh"
+    [".claude/hooks/gate-git-diff.sh"]="tests/test-gate-session.sh tests/test-claude-settings.sh tests/test-gate-refusal-corpus.sh tests/test-gate-refusal-docs.sh"
     ["build_files/post-check.sh"]="tests/test-post-check.sh tests/test-post-check-checks.sh"
     ["ci/boot-test.sh"]="tests/test-boot-test.sh"
     ["ci/write-badges.sh"]="tests/test-write-badges.sh"

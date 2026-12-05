@@ -1044,7 +1044,6 @@ argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 xargs_state=0          # 1: xargs's own options are being read; 2: after its `--`
 xargs_optarg=0         # the next word is the value of an xargs option
 xargs_command_idx=-1   # the word xargs runs, once its options are read
-worktree_moved="${session_moved}" # a name above has moved it, for the scans that follow
 wrapper_name=''
 in_backtick=0
 name_stack=() # the outer command's state, while a `$(...)` is being read
@@ -3226,24 +3225,23 @@ unlisted_program_refusal() {
 # Double-quoted substitutions still execute. Ignore substitution spellings
 # inside single quotes or escaped by a backslash before re-reading the word.
 has_double_quoted_substitution() {
-  local text="$1" quote='' escaped=0 i ch next
+  local text="$1" quote='' i ch next
   for ((i = 0; i < ${#text}; i++)); do
     ch="${text:i:1}"
     next="${text:i+1:1}"
     # shellcheck disable=SC2016 # match the literal substitution opener
-    if ((escaped)); then
-      escaped=0
-    elif [[ "${quote}" == "'" ]]; then
+    if [[ "${quote}" == "'" ]]; then
       [[ "${ch}" == "'" ]] && quote=''
     elif [[ "${ch}" == $'\\' ]]; then
-      if [[ -z "${quote}" || "${next}" == [\$'`'"'"$'\\'] ]]; then
-        escaped=1
-      fi
+      # In double quotes a backslash before an ordinary character remains
+      # literal, but that character cannot change quote or substitution state.
+      ((i++))
     elif [[ "${ch}" == '"' ]]; then
       if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
     elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
       quote="'"
     elif [[ "${quote}" == '"' ]] && { [[ "${ch}" == '`' ]] || [[ "${ch}${next}" == '$(' ]]; }; then
+      substitution_text="${text:i}"
       return 0
     fi
   done
@@ -3252,7 +3250,7 @@ has_double_quoted_substitution() {
 for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
   text="${raw_words[idx]}"
   if has_double_quoted_substitution "${text}"; then
-    unquote_word "${text}"
+    unquote_word "${substitution_text}"
     if mentions_gated_command "${unquoted}"; then
       refuse_if_refused_alone 'quoted substitution' "echo ${unquoted}"
     fi
