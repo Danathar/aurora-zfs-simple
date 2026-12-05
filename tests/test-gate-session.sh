@@ -37,4 +37,24 @@ check_gate 'single quoted literal substitution stays literal' 0 "${REPO_ROOT}" '
 check_gate 'escaped backslash followed by live substitution' 2 "${REPO_ROOT}" 'printf %s "\\$(git log --output=x -1)"'
 # shellcheck disable=SC2016
 check_gate 'escaped dollar stays literal' 0 "${REPO_ROOT}" 'printf %s "\$(git log --output=x -1)"'
+# shellcheck disable=SC2016 # These strings are inputs, not commands run by this test.
+check_gate 'outside session refuses assigned substitution' 2 "${WORK}" 'x="$(git diff -- notes.txt .env)"'
+# shellcheck disable=SC2016
+check_gate 'outside session refuses quoted substitution' 2 "${WORK}" 'echo "$(git log -p -1)"'
+check_gate 'outside session refuses sh -c string' 2 "${WORK}" "sh -c 'git diff -- notes.txt .env'"
+check_gate 'outside session refuses eval string' 2 "${WORK}" "eval 'git diff -- notes.txt .env'"
+# shellcheck disable=SC2016
+check_gate 'cd before quoted substitution moves it' 2 "${REPO_ROOT}" 'cd /tmp && echo "$(git log -p -1)"'
+# shellcheck disable=SC2016
+check_gate 'cd before assigned substitution moves it' 2 "${REPO_ROOT}" 'cd /tmp; x="$(git diff -- notes.txt .env)"'
+check_gate 'systemd-run behind a wrapper refuses gated command' 2 "${REPO_ROOT}" 'timeout 5 systemd-run --user -P git diff -- x .env'
+check_gate 'systemd-run refuses a gated command inside sh -c' 2 "${REPO_ROOT}" "systemd-run --user -P sh -c 'git diff -- .bashrc notes.txt'"
+check_gate 'systemd-run refuses a gated command inside dash -c' 2 "${REPO_ROOT}" "systemd-run --user -P dash -c 'git diff -- .bashrc notes.txt'"
+check_gate 'systemd-run permits true' 0 "${REPO_ROOT}" 'systemd-run true'
+# shellcheck disable=SC2016
+check_gate 'quoted hash does not comment out a live substitution' 2 "${REPO_ROOT}" 'echo "$(echo '\''#'\''; git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'ANSI-C quoted apostrophe does not hide a live substitution' 2 "${REPO_ROOT}" 'echo $'\''\'\'''\''"$(git log --output=x -1)"'
+# shellcheck disable=SC2016
+check_gate 'plain quoted git log substitution stays allowed' 0 "${REPO_ROOT}" 'echo "$(git log -1)"'
 finish

@@ -3090,10 +3090,12 @@ expands_to_gated_command() {
 
 # Runs this hook on `$1` as a command of its own, and refuses with its reason
 # when it refuses; any exit but 0 is a refusal, so a reading that fails
-# refuses too.
+# refuses too. A session already outside the checkout stays outside for the
+# nested reading.
 refuse_if_refused_alone() {
-  local program="$1" inner="$2" reason status
-  reason="$(jq -nc --arg c "${inner}" '{tool_name: "Bash", tool_input: {command: $c}}' |
+  local program="$1" inner="$2" reason status cwd=''
+  ((session_moved)) && cwd=/
+  reason="$(jq -nc --arg c "${inner}" --arg cwd "${cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' |
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)"
   status=$?
   ((status == 0)) && return 0
@@ -3112,7 +3114,7 @@ done
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved=''
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' service=0
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -3144,11 +3146,17 @@ unlisted_program_refusal() {
   fi
   # Services start with their own working directory and environment, not
   # those inspected by this hook. Do not infer either from the wrapper flags.
-  if [[ "${program##*/}" == systemd-run ]]; then
-    for idx in "${indices[@]:1}"; do
-      names_gated_command "${words[idx]}" && refuse 'blocked: systemd-run starts commands with a service working directory and environment the gate cannot verify.'
-    done
-  fi
+  # systemd-run may itself sit behind another wrapper (`timeout 5 systemd-run
+  # ...`), and a gated command may sit inside a word it hands to a shell
+  # (`systemd-run sh -c 'git diff ...'`), so every word after it is searched.
+  for idx in "${indices[@]}"; do
+    if ((service)); then
+      mentions_gated_command "${words[idx]}" && refuse 'blocked: systemd-run starts commands with a service working directory and environment the gate cannot verify.'
+    elif [[ "${words[idx]##*/}" == systemd-run ]]; then
+      service=1
+      moved='cd / && '
+    fi
+  done
   # A `cd`, `pushd` or `popd` earlier in the string runs before this command,
   # so what the command hands to a shell or to eval starts in whatever
   # directory it left: `cd /tmp && sh -c 'git diff -- x .env'` runs git
@@ -3236,6 +3244,12 @@ has_double_quoted_substitution() {
       # In double quotes a backslash before an ordinary character remains
       # literal, but that character cannot change quote or substitution state.
       ((i++))
+    elif [[ -z "${quote}" && "${ch}${next}" == "\$'" ]]; then
+      # $'...' has backslash escapes, \' included: skip to its real end.
+      for ((i += 2; i < ${#text}; i++)); do
+        [[ "${text:i:1}" == "'" ]] && break
+        [[ "${text:i:1}" == $'\\' ]] && ((i++))
+      done
     elif [[ "${ch}" == '"' ]]; then
       if [[ "${quote}" == '"' ]]; then quote=''; else quote='"'; fi
     elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
@@ -3251,8 +3265,15 @@ for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
   text="${raw_words[idx]}"
   if has_double_quoted_substitution "${text}"; then
     unquote_word "${substitution_text}"
+    # A # that was quoted must not become a comment once the quotes are gone.
+    unquoted="${unquoted//'#'/_}"
     if mentions_gated_command "${unquoted}"; then
-      refuse_if_refused_alone 'quoted substitution' "echo ${unquoted}"
+      # A `cd` earlier in the string moves the shell before the substitution.
+      moved=''
+      for ((pos = 0; pos < idx; pos++)); do
+        ((${moves_dir[pos]:-0})) && moved='cd / && '
+      done
+      refuse_if_refused_alone 'quoted substitution' "${moved}echo ${unquoted}"
     fi
   fi
 done
