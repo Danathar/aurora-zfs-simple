@@ -38,7 +38,7 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 
 # SHA-256 of the canonical tests/fixtures/gate-refusal-corpus.json in
 # Danathar/atomic-image-builder. Copy the file from there; never edit it here.
-CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
+CANONICAL_SHA256="1606edded138391b563329d8e7680e9272b0651a3228c4bc3dbd2471edeca361"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this repository's gate is stricter and refuses them anyway, and
@@ -50,8 +50,14 @@ CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d2603
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see.
+#   dir-change-allow-inside, compound-allow-if-cd-inside, and
+#   dir-change-allow-inside-shell: a prior cd may point git at a repository
+#       whose configuration runs programs; the gate does not resolve that cd.
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
+    dir-change-allow-inside
+    compound-allow-if-cd-inside
+    dir-change-allow-inside-shell
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
@@ -113,7 +119,8 @@ shape_problems() {
         .rows | to_entries[] | .key as $i | .value
         | select(
             (type != "object")
-            or ((keys - ["wraps"]) != ["class", "command", "id", "requires", "verdict", "why"])
+            or ((keys - ["wraps", "cwd"]) != ["class", "command", "id", "requires", "verdict", "why"])
+            or (has("cwd") and .cwd != "outside")
             or ([.id, .class, .command, .why] | any(type != "string"))
             or ((.requires | type) != "array")
             or any(.requires[]; type != "string")
@@ -184,6 +191,8 @@ check_bad_row "a padded prefix" shape_problems "${good_row}" '{"requires": [" gi
 check_bad_row "an unknown verdict" shape_problems "${good_row}" '{"verdict": "warn"}'
 check_bad_row "a blank why" shape_problems "${good_row}" '{"why": "  "}'
 check_bad_row "an extra field" shape_problems "${good_row}" '{"extra": 1}'
+check_bad_row "an invalid cwd" shape_problems "${good_row}" '{"cwd": "inside"}'
+check_bad_row "a null cwd" shape_problems "${good_row}" '{"cwd": null}'
 check_bad_row "a numeric wraps" wrap_problems "${wrap_row}" '{"wraps": 3}'
 check_bad_row "a two-word wraps" wrap_problems "${wrap_row}" '{"wraps": "flock -n", "command": "flock -n /tmp/l git diff x"}'
 check_bad_row "a wraps the command does not start with" wrap_problems "${wrap_row}" '{"wraps": "timeout"}'
@@ -264,6 +273,7 @@ fi
 # allow-diff-range row, whose verdict assumes the history an agent's working
 # clone has.
 project="$(mktemp -d)"
+outside="$(mktemp -d)"
 cp -R "${REPO_ROOT}/.claude" "${project}/.claude"
 (
     cd "${project}" || exit 1
@@ -284,6 +294,8 @@ while IFS= read -r row; do
     verdict="$(jq -r '.verdict' <<<"${row}")"
     command="$(jq -r '.command' <<<"${row}")"
     why="$(jq -r '.why' <<<"${row}")"
+    row_cwd="${project}"
+    [[ "$(jq -r '.cwd // empty' <<<"${row}")" == outside ]] && row_cwd="${outside}"
 
     reachable=1
     while IFS= read -r prefix; do
@@ -294,8 +306,8 @@ while IFS= read -r row; do
 
     out_file="$(mktemp)"
     err_file="$(mktemp)"
-    jq -cn --arg c "${command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-        (cd "${project}" && CLAUDE_PROJECT_DIR="${project}" bash -c "${hook}") \
+    jq -cn --arg c "${command}" --arg cwd "${row_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' |
+        (cd "${row_cwd}" && CLAUDE_PROJECT_DIR="${project}" bash -c "${hook}") \
             >"${out_file}" 2>"${err_file}"
     rc=$?
     stdout="$(cat "${out_file}")"
@@ -325,7 +337,7 @@ while IFS= read -r row; do
         _fail "row ${id}: ${verdict} ${command}" "the gate reached ${got}: ${why}"
     fi
 done < <(jq -c '.rows[]' "${CORPUS}")
-rm -rf "${project}"
+rm -rf "${project}" "${outside}"
 
 # Every id on the over-refused list must have been run above, as an allow row.
 # An id the corpus renamed or dropped, or whose prefix the allow list stopped

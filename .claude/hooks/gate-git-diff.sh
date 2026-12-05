@@ -429,6 +429,15 @@ command_string="$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty
 [[ -n "${command_string}" ]] || exit 0
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
+# Claude's Bash session can retain a directory from an earlier call. Resolve
+# it against the checkout, not the hook's own working directory.
+session_cwd="$(printf '%s' "${payload}" | jq -r '.cwd // empty')"
+session_moved=0
+if [[ -n "${session_cwd}" ]]; then
+  project_root="$(pwd -P)"
+  session_cwd="$(cd "${session_cwd}" 2>/dev/null && pwd -P)" || session_cwd=''
+  [[ "${session_cwd}" == "${project_root}" || "${session_cwd}" == "${project_root}/"* ]] || session_moved=1
+fi
 
 # The shape of every brace expansion bash performs: a `{`, then a `,` or a
 # `..` somewhere after it, then a `}` somewhere after that. Bash pairs a `{`
@@ -1035,7 +1044,7 @@ argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 xargs_state=0          # 1: xargs's own options are being read; 2: after its `--`
 xargs_optarg=0         # the next word is the value of an xargs option
 xargs_command_idx=-1   # the word xargs runs, once its options are read
-worktree_moved=0       # a name above has moved it, for the scans that follow
+worktree_moved="${session_moved}" # a name above has moved it, for the scans that follow
 wrapper_name=''
 in_backtick=0
 name_stack=() # the outer command's state, while a `$(...)` is being read
@@ -1843,7 +1852,7 @@ reset_command
 # that runs from the checkout, exactly as it was typed. `worktree_stack`
 # saves the value at each `(` and `$(` and restores it at the matching
 # `)`/`$)`, alongside the command state `cmd_stack` already saves there.
-worktree_moved=0
+worktree_moved="${session_moved}"
 worktree_stack=()
 # A backtick substitution is a subshell too, and its own `cd` cannot reach
 # the shell around it either, but bash spells its open and close with the
@@ -2553,7 +2562,7 @@ diff_relocated=0 # a git global option has moved this invocation's own paths
 # `(`/`$(` and restores it at the matching `)`/`$)`, the way MOVED_MSG's
 # doc comment on path_inside_worktree() already promises for "the scans
 # below" (review on aurora-zfs-simple#223).
-worktree_moved=0
+worktree_moved="${session_moved}"
 worktree_stack=()
 worktree_in_backtick=0
 
@@ -2865,6 +2874,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     esac
     # git-level options such as --no-pager sit between `git` and the subcommand.
     [[ "${word}" == -* ]] && continue
+    # Git in another repository can load that repository's configuration,
+    # including text conversion programs used by log and show.
+    if [[ "${word}" == log || "${word}" == show ]]; then
+      ((worktree_moved)) && refuse "${MOVED_MSG}"
+    fi
     if [[ "${word}" == "diff" ]]; then
       ((diff_relocated)) && refuse "${MOVED_MSG}"
       in_diff=1
@@ -3129,6 +3143,13 @@ unlisted_program_refusal() {
       esac
     done
   fi
+  # Services start with their own working directory and environment, not
+  # those inspected by this hook. Do not infer either from the wrapper flags.
+  if [[ "${program##*/}" == systemd-run ]]; then
+    for idx in "${indices[@]:1}"; do
+      names_gated_command "${words[idx]}" && refuse 'blocked: systemd-run starts commands with a service working directory and environment the gate cannot verify.'
+    done
+  fi
   # A `cd`, `pushd` or `popd` earlier in the string runs before this command,
   # so what the command hands to a shell or to eval starts in whatever
   # directory it left: `cd /tmp && sh -c 'git diff -- x .env'` runs git
@@ -3201,6 +3222,18 @@ unlisted_program_refusal() {
     done
   done
 }
+
+# Double-quoted substitutions still execute. Re-read their unquoted contents
+# through the same gate so safe captures remain allowed and writes are refused.
+for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
+  text="${raw_words[idx]}"
+  if [[ "${text}" == *'"'* && ( "${text}" == *'$('* || "${text}" == *'`'* ) ]]; then
+    unquote_word "${text}"
+    if mentions_gated_command "${unquoted}"; then
+      refuse_if_refused_alone 'quoted substitution' "echo ${unquoted}"
+    fi
+  fi
+done
 
 # The commands of the string, each as its word indices. A `$(...)` or a
 # backtick substitution is a command of its own, and the command around it
