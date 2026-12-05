@@ -3503,14 +3503,17 @@ corpus_row refuse "4 name: a hash before a double-quoted substitution" \
     "echo \"# \$(git log --output=x -1)\""
 corpus_row refuse "4 name: an escaped quote before a double-quoted substitution" \
     "echo \"\\\"\" \"\$(git log --output=x -1)\""
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "4 name: a double-quoted backtick substitution" \
     'echo "`git status; git log --output=x -1`"'
 corpus_row allow "4 name: a here-document fed to cat in double quotes is text" \
     $'echo "$(cat <<\'EOF\'\nIt\'s about git log --output=x -1 (see #1).\nEOF\n)"'
 corpus_row refuse "4 name: a here-document fed to a shell in double quotes is read" \
     $'echo "$(sh <<\'EOF\'\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row allow "4 name: array values are not command names" \
     'x=(a "$(git log -1)" b)'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "4 name: an array value's substitution is still read" \
     'x=(a $(git log --output=x -1))'
 
