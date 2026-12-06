@@ -3828,6 +3828,7 @@ mutation "refusing a relocated diff before its operands are counted" \
 mutation "refusing a relocated log, show, status or ls-files" \
     '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' 'false' \
     "git -C /tmp status"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "refusing a log after a cd the hook cannot place" \
     '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' \
     '((repo_relocated)) && refuse "${MOVED_MSG}"' \

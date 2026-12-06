@@ -349,8 +349,12 @@ the command name alone would have looked fine:
   `log`, `show`, `status` and `ls-files` are refused after a `cd`, `pushd` or
   `popd`, after git's own relocating options (`--attr-source` refuses only
   `diff`), and when an earlier call left the session outside the checkout or in
-  a repository nested inside it (the hook payload's `cwd`). Run `cd` back to
-  the checkout as a command of its own.
+  a repository nested inside it (the hook payload's `cwd`). The one exception
+  is a single bare literal `cd` into a plain subfolder of the checkout, run
+  from its top directory as the first command of the string (`cd sub && git
+  log -1`): `log`, `show`, `status` and `ls-files` still run after it, because
+  git stays on this checkout's configuration; `diff` is still refused. Run
+  `cd` back to the checkout as a command of its own.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the
