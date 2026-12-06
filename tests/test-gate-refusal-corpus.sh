@@ -38,7 +38,7 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 
 # SHA-256 of the canonical tests/fixtures/gate-refusal-corpus.json in
 # Danathar/atomic-image-builder. Copy the file from there; never edit it here.
-CANONICAL_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5"
+CANONICAL_SHA256="9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this repository's gate is stricter and refuses them anyway, and
@@ -56,11 +56,18 @@ CANONICAL_SHA256="2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1b
 #       configuration of whatever repository it lands in, and the gate does
 #       not work out where a `cd` lands, so every git command after one is
 #       refused (#565).
+#   dir-change-cdpath-allow-dot-slash and dir-change-cdpath-allow-root
+#       `CDPATH=/tmp; cd ./tests && git log -1` and `... cd "$CLAUDE_PROJECT_DIR"
+#       && ...`: bash does not consult CDPATH for these, so the corpus allows
+#       them, but the gate does not work out where a `cd` lands and refuses
+#       every git command after one, CDPATH or not (#565).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
     dir-change-allow-inside
     compound-allow-if-cd-inside
     dir-change-allow-inside-shell
+    dir-change-cdpath-allow-dot-slash
+    dir-change-cdpath-allow-root
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
