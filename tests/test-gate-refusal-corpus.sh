@@ -41,19 +41,20 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
-# be allowed; this repository's gate is stricter and refuses them anyway, and
-# the owner decided to keep it that way (Danathar/aurora-zfs-simple#523).
+# be allowed; this repository's gate is stricter and refuses them anyway.
 # Each id here is expected to be REFUSED by the gate. The list is checked both
 # ways below: a row on it that the gate now allows fails, and so does an id that
 # is not an allow row the gate reaches, so an entry cannot go stale.
 #
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
-#       command its word scans never see.
+#       command its word scans never see. The owner decided to keep it that way
+#       (Danathar/aurora-zfs-simple#523, which covered this row only).
 #   dir-change-allow-inside, compound-allow-if-cd-inside,
 #   dir-change-allow-inside-shell: even a checkout subdirectory can contain a
 #       different repository whose configuration runs programs. The gate does
-#       not inspect the destination, so it refuses these directory changes.
+#       not work out where a `cd` written in the command lands, so it refuses
+#       git history commands after one (Danathar/aurora-zfs-simple#565).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
     dir-change-allow-inside
