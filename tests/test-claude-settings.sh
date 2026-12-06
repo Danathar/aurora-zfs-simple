@@ -3601,6 +3601,31 @@ session_row refuse "${SESSION_CHECKOUT}/no-such-dir" "git status"
 # The way back: a `cd` alone runs no git, so it is not refused from outside.
 session_row allow "${SESSION_OUTSIDE}" "cd ${SESSION_CHECKOUT}"
 
+# A `cd` into a plain subfolder of the checkout, written as one bare literal
+# operand from the checkout's top directory, keeps git on this checkout's
+# configuration, so git's history commands run after it. Every other spelling
+# still counts as a move out of the checkout.
+for cd_command in "cd sub && git log -1" "cd sub && git status" "cd ./sub && git show" \
+    "cd sub && git ls-files" "if cd sub; then git log -1; fi" "cd sub && sh -c 'git log -1'"; do
+    session_row allow "${SESSION_CHECKOUT}" "${cd_command}"
+done
+for cd_command in "cd nested && git log -1" "cd nested/deeper && git status" \
+    "cd link-out && git log -1" "cd no-such-dir && git log -1" "cd .. && git log -1" \
+    "cd - && git log -1" "cd \$HOME && git log -1" "cd 's'ub && git log -1" "cd s* && git log -1" \
+    "cd -P sub && git log -1" "cd sub extra && git log -1" "cd sub/../nested && git log -1" \
+    "cd /tmp && git log -1" "cd sub && cd .. && git log -1" "cd sub && cd nested && git log -1" \
+    "CDPATH=/tmp cd sub && git log -1" "export CDPATH=/tmp; cd sub && git log -1" \
+    "pushd sub && git log -1" "git status; cd sub && git log -1" "cd sub && git log -1 | cd /tmp && git log" \
+    "cd sub && sh -c 'cd /tmp && git log -1'" "cd sub && git diff -- a b"; do
+    session_row refuse "${SESSION_CHECKOUT}" "${cd_command}"
+done
+# A `cd` is read from the checkout's top directory only, so from a subfolder
+# it is a move, as is any `cd` once the session is outside or in a nested repo.
+session_row refuse "${SESSION_CHECKOUT}/sub" "cd . && git log -1"
+session_row refuse "${SESSION_OUTSIDE}" "cd sub && git log -1"
+session_row refuse "${SESSION_CHECKOUT}/nested" "cd deeper && git log -1"
+CDPATH="${SESSION_OUTSIDE}" session_row refuse "${SESSION_CHECKOUT}" "cd sub && git log -1"
+
 # 10f. the shapes the corpus names that this repository cannot reach, recorded
 # rather than left undecided. The issue lists `-p`, `-W`, `--pdbcls` and
 # `--doctest-modules` for pytest and `-c`/`-m` for python, and the variables
@@ -3801,8 +3826,12 @@ mutation "refusing a relocated diff before its operands are counted" \
     "git -C /etc diff HEAD~1"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "refusing a relocated log, show, status or ls-files" \
-    '((repo_relocated || worktree_moved)) && refuse "${MOVED_MSG}"' 'false' \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' 'false' \
     "git -C /tmp status"
+mutation "refusing a log after a cd the hook cannot place" \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' \
+    '((repo_relocated)) && refuse "${MOVED_MSG}"' \
+    "cd /tmp; git log -1"
 mutation "noglob among the wrappers Claude Code's matcher steps over" \
     'nohup | noglob | nice' 'nohup | nice' \
     ">cosign.pub noglob git diff HEAD"

@@ -50,16 +50,8 @@ CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d2603
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see. The owner decided to keep it that way
 #       (Danathar/aurora-zfs-simple#523, which covered this row only).
-#   dir-change-allow-inside, compound-allow-if-cd-inside,
-#   dir-change-allow-inside-shell: even a checkout subdirectory can contain a
-#       different repository whose configuration runs programs. The gate does
-#       not work out where a `cd` written in the command lands, so it refuses
-#       git history commands after one (Danathar/aurora-zfs-simple#565).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
-    dir-change-allow-inside
-    compound-allow-if-cd-inside
-    dir-change-allow-inside-shell
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
@@ -273,6 +265,9 @@ fi
 # clone has.
 project="$(mktemp -d)"
 cp -R "${REPO_ROOT}/.claude" "${project}/.claude"
+# The directory-change rows `cd tests` into a plain subfolder of the checkout;
+# the gate allows that only when the folder exists and holds no repository.
+mkdir "${project}/tests"
 (
     cd "${project}" || exit 1
     git init -q . &&
