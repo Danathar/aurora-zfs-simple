@@ -353,8 +353,10 @@ the command name alone would have looked fine:
   is a single bare literal `cd` into a plain subfolder of the checkout, run
   from its top directory as the first command of the string (`cd sub && git
   log -1`): `log`, `show`, `status` and `ls-files` still run after it, because
-  git stays on this checkout's configuration; `diff` is still refused. Run
-  `cd` back to the checkout as a command of its own.
+  git stays on this checkout's configuration; `diff` is still refused. A
+  program that starts its command in a folder of its own (`systemd-run`,
+  `bwrap`, `nsenter`, `flatpak-spawn`) counts as such a move for whatever it
+  runs. Run `cd` back to the checkout as a command of its own.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the

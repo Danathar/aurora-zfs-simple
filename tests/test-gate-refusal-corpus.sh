@@ -38,7 +38,7 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 
 # SHA-256 of the canonical tests/fixtures/gate-refusal-corpus.json in
 # Danathar/atomic-image-builder. Copy the file from there; never edit it here.
-CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c"
+CANONICAL_SHA256="9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this repository's gate is stricter and refuses them anyway.
@@ -50,8 +50,16 @@ CANONICAL_SHA256="cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d2603
 #       refuses every `env -S` / `--split-string`, because the split string is a
 #       command its word scans never see. The owner decided to keep it that way
 #       (Danathar/aurora-zfs-simple#523, which covered this row only).
+#   dir-change-cdpath-allow-dot-slash and dir-change-cdpath-allow-root
+#       `CDPATH=/tmp; cd ./tests && git log -1` and `... cd "$CLAUDE_PROJECT_DIR"
+#       && ...`: bash does not consult CDPATH for these, so the corpus allows
+#       them, but the gate lets git log run after a `cd` only for a bare literal
+#       operand with no CDPATH in the string, and refuses every other move
+#       (#565).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
+    dir-change-cdpath-allow-dot-slash
+    dir-change-cdpath-allow-root
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
@@ -113,7 +121,8 @@ shape_problems() {
         .rows | to_entries[] | .key as $i | .value
         | select(
             (type != "object")
-            or ((keys - ["wraps"]) != ["class", "command", "id", "requires", "verdict", "why"])
+            or ((keys - ["wraps", "cwd"]) != ["class", "command", "id", "requires", "verdict", "why"])
+            or (has("cwd") and .cwd != "outside")
             or ([.id, .class, .command, .why] | any(type != "string"))
             or ((.requires | type) != "array")
             or any(.requires[]; type != "string")
@@ -184,6 +193,8 @@ check_bad_row "a padded prefix" shape_problems "${good_row}" '{"requires": [" gi
 check_bad_row "an unknown verdict" shape_problems "${good_row}" '{"verdict": "warn"}'
 check_bad_row "a blank why" shape_problems "${good_row}" '{"why": "  "}'
 check_bad_row "an extra field" shape_problems "${good_row}" '{"extra": 1}'
+check_bad_row "an unknown cwd" shape_problems "${good_row}" '{"cwd": "inside"}'
+check_bad_row "a null cwd" shape_problems "${good_row}" '{"cwd": null}'
 check_bad_row "a numeric wraps" wrap_problems "${wrap_row}" '{"wraps": 3}'
 check_bad_row "a two-word wraps" wrap_problems "${wrap_row}" '{"wraps": "flock -n", "command": "flock -n /tmp/l git diff x"}'
 check_bad_row "a wraps the command does not start with" wrap_problems "${wrap_row}" '{"wraps": "timeout"}'
@@ -201,6 +212,8 @@ assert_eq "wrap_problems says so when jq cannot read the table" \
     "jq failed" "$(echo '{"rows": 1}' | wrap_problems /dev/stdin 2>/dev/null)"
 assert_eq "shape_problems passes a well-formed row" "" \
     "$(jq -n --argjson g "${good_row}" '{schema: 1, rows: [$g]}' | shape_problems /dev/stdin)"
+assert_eq "shape_problems passes a row run from outside the checkout" "" \
+    "$(jq -n --argjson g "${good_row}" '{schema: 1, rows: [($g + {cwd: "outside"})]}' | shape_problems /dev/stdin)"
 assert_eq "wrap_problems passes a well-formed wrapped row" "" \
     "$(jq -n --argjson w "${wrap_row}" '{schema: 1, rows: [$w]}' | wrap_problems /dev/stdin)"
 
@@ -258,12 +271,17 @@ else
 fi
 
 # The rows run in a scratch repository with two commits and a copy of .claude/,
-# not in this checkout. CI checks this repository out at depth 1, where HEAD~1
+# not in this checkout, with the payload's `cwd` set to it, the way Claude
+# Code reports the directory the command runs in. A row whose `cwd` is
+# "outside" runs from a fresh directory outside it instead, and names that
+# directory as its `cwd` (docs/gate-refusal-corpus.md in the canonical
+# repository). CI checks this repository out at depth 1, where HEAD~1
 # names no commit, so the gate reads `git diff HEAD~1 HEAD` as two plain-file
 # operands and refuses it -- correctly for that checkout, but it fails the
 # allow-diff-range row, whose verdict assumes the history an agent's working
 # clone has.
 project="$(mktemp -d)"
+outside="$(mktemp -d)"
 cp -R "${REPO_ROOT}/.claude" "${project}/.claude"
 # The directory-change rows `cd tests` into a plain subfolder of the checkout;
 # the gate allows that only when the folder exists and holds no repository.
@@ -287,6 +305,8 @@ while IFS= read -r row; do
     verdict="$(jq -r '.verdict' <<<"${row}")"
     command="$(jq -r '.command' <<<"${row}")"
     why="$(jq -r '.why' <<<"${row}")"
+    row_cwd="${project}"
+    [[ "$(jq -r '.cwd // empty' <<<"${row}")" == outside ]] && row_cwd="${outside}"
 
     reachable=1
     while IFS= read -r prefix; do
@@ -297,8 +317,8 @@ while IFS= read -r row; do
 
     out_file="$(mktemp)"
     err_file="$(mktemp)"
-    jq -cn --arg c "${command}" '{tool_name: "Bash", tool_input: {command: $c}}' |
-        (cd "${project}" && CLAUDE_PROJECT_DIR="${project}" bash -c "${hook}") \
+    jq -cn --arg c "${command}" --arg d "${row_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+        (cd "${row_cwd}" && CLAUDE_PROJECT_DIR="${project}" bash -c "${hook}") \
             >"${out_file}" 2>"${err_file}"
     rc=$?
     stdout="$(cat "${out_file}")"
@@ -328,7 +348,7 @@ while IFS= read -r row; do
         _fail "row ${id}: ${verdict} ${command}" "the gate reached ${got}: ${why}"
     fi
 done < <(jq -c '.rows[]' "${CORPUS}")
-rm -rf "${project}"
+rm -rf "${project}" "${outside}"
 
 # Every id on the over-refused list must have been run above, as an allow row.
 # An id the corpus renamed or dropped, or whose prefix the allow list stopped
