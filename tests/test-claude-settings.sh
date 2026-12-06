@@ -3444,6 +3444,24 @@ corpus_row refuse "4 name: an unquoted cat here-document expands its body" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row allow "4 name: a quoted cat here-document body is text" \
     $'echo "$(cat <<\'EOF\'\nit\'s $(git log --output=x -1)\nEOF\n)"'
+# Only `cat` alone up to the `<<`, with the quoted delimiter alone after it,
+# keeps the body text: these three each hand it to a shell.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document sent to a process substitution in double quotes" \
+    $'echo "$(cat <<\'EOF\' > >(sh)\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a shell here-document after a cat line in double quotes" \
+    $'echo "$(cat /dev/null\nsh <<\'EOF\'\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document written to a script a shell runs" \
+    $'echo "$(cat <<\'EOF\' >x.sh\ngit log --output=x -1\nEOF\nsh x.sh)"'
+# The list of here-documents whose body is text starts empty in the hook
+# itself. A variable of the same name in the hook's environment would sit in
+# front of it, and a `0` there would read a `cat` body as live and refuse it.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+rq_hd_safe=0 run_pre "$(pre_payload_for $'echo "$(cat <<\'EOF\'\ngit log --output=x -1\nEOF\n)"')"
+assert_eq "a rq_hd_safe in the environment does not make a cat body live" \
+    "0" "${PRE_STATUS}"
 corpus_row refuse "4 name: the same in a body bash expands" \
     $'sh <<EOF\ngit diff --src-prefix=\'x|\' /dev/null .env\nEOF'
 corpus_row refuse "4 name: the same in the second body of a line" \

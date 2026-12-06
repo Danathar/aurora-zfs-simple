@@ -3147,14 +3147,18 @@ done
 # The reading runs only when the text of those substitutions names a gated
 # command, and the body of a here-document fed to `cat` is text, not part of
 # that test, so `--body "$(cat <<'EOF' ... EOF)"` is not read again for the
-# words of the message in it. That holds only for a quoted delimiter (bash
-# expands `$(...)` in the body of an unquoted one) and only when nothing on
-# the line makes `cat` hand the body on (`cat <<'EOF' | sh`).
+# words of the message in it. That holds only for that exact shape: the sub
+# is `cat` alone up to the `<<` (not `cat x` then `sh <<'EOF'` on the next
+# line), and the rest of that line is the quoted delimiter alone (bash
+# expands `$(...)` in the body of an unquoted one, and `| sh`, `> >(sh)` or
+# `>x.sh` hand the body on).
 #
-# The characters a backslash escapes inside double quotes, and the delimiter
-# word after `<<`, quotes stripped.
+# The characters a backslash escapes inside double quotes, the delimiter
+# word after `<<`, quotes stripped, and the two halves of that exact shape.
 RQ_ESCAPED=$'$`"\\\n'
 RQ_DELIM_RE=$'^-?[ \t]*[\'"]?([^ \t\n;&|<>()\'"]+)'
+RQ_CAT_HEAD_RE=$'^[ \t]*cat[ \t]*$'
+RQ_QUOTED_LINE_RE=$'^-?[ \t]*(\'[^\']+\'|"[^"]+")[ \t]*$'
 rq_out=''
 rq_states=(top) # top, single, dq, sub (a `$(` in double quotes) or tick
 rq_depths=(0)   # the open `(` inside each sub
@@ -3231,14 +3235,14 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
     elif [[ "${rq_two}" == '<<' && "${command_string:rq_pos:3}" != '<<<' ]]; then
       if [[ "${command_string:rq_pos+2}" =~ ${RQ_DELIM_RE} ]]; then
         rq_delims+=("${BASH_REMATCH[1]}")
-        # Text only if the delimiter is quoted and the line from the start of
-        # the sub to its end carries no operator, substitution or backtick.
+        # Text only if the sub is `cat` alone up to here and the rest of the
+        # line is the quoted delimiter alone.
         rq_line="${command_string:rq_pos+2}"
         rq_line="${rq_line%%$'\n'*}"
         rq_head=''
         [[ "${rq_state}" == sub ]] && rq_head="${command_string:${rq_starts[-1]}:rq_pos-${rq_starts[-1]}}"
-        if [[ "${rq_state}" == sub && "${command_string:rq_pos+2}" =~ ^-?[\ $'\t']*[\\\'\"] &&
-          "${rq_head}${rq_line}" != *[\;\&\|\`\$]* ]]; then
+        if [[ "${rq_state}" == sub && "${rq_head}" =~ ${RQ_CAT_HEAD_RE} &&
+          "${rq_line}" =~ ${RQ_QUOTED_LINE_RE} ]]; then
           rq_hd_safe+=(1)
         else
           rq_hd_safe+=(0)
