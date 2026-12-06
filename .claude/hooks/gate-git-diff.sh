@@ -3147,7 +3147,9 @@ done
 # The reading runs only when the text of those substitutions names a gated
 # command, and the body of a here-document fed to `cat` is text, not part of
 # that test, so `--body "$(cat <<'EOF' ... EOF)"` is not read again for the
-# words of the message in it.
+# words of the message in it. That holds only for a quoted delimiter (bash
+# expands `$(...)` in the body of an unquoted one) and only when nothing on
+# the line makes `cat` hand the body on (`cat <<'EOF' | sh`).
 #
 # The characters a backslash escapes inside double quotes, and the delimiter
 # word after `<<`, quotes stripped.
@@ -3157,7 +3159,9 @@ rq_out=''
 rq_states=(top) # top, single, dq, sub (a `$(` in double quotes) or tick
 rq_depths=(0)   # the open `(` inside each sub
 rq_cats=()      # 1 for each sub whose command is `cat`
+rq_starts=()    # where each sub's text starts
 rq_delims=()    # here-documents whose body starts at the next newline
+rq_hd_safe=()   # 1 for each of those whose body is only text
 rq_live=''      # what the subs and ticks run, `cat` bodies left out
 quoted_substitution=0
 # shellcheck disable=SC2016 # the literal `$(` is the opener searched for
@@ -3189,6 +3193,7 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
       rq_cat=0
       [[ "${command_string:rq_pos+1}" =~ ^[[:space:]]*cat[[:space:]] ]] && rq_cat=1
       rq_cats+=("${rq_cat}")
+      rq_starts+=("$((rq_pos + 1))")
     elif [[ "${rq_ch}" == '`' ]]; then
       quoted_substitution=1
       rq_out+="'\`"
@@ -3224,8 +3229,21 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
       rq_out+="${rq_line}"
       ((rq_pos += ${#rq_line} - 1))
     elif [[ "${rq_two}" == '<<' && "${command_string:rq_pos:3}" != '<<<' ]]; then
-      [[ "${command_string:rq_pos+2}" =~ ${RQ_DELIM_RE} ]] &&
+      if [[ "${command_string:rq_pos+2}" =~ ${RQ_DELIM_RE} ]]; then
         rq_delims+=("${BASH_REMATCH[1]}")
+        # Text only if the delimiter is quoted and the line from the start of
+        # the sub to its end carries no operator, substitution or backtick.
+        rq_line="${command_string:rq_pos+2}"
+        rq_line="${rq_line%%$'\n'*}"
+        rq_head=''
+        [[ "${rq_state}" == sub ]] && rq_head="${command_string:${rq_starts[-1]}:rq_pos-${rq_starts[-1]}}"
+        if [[ "${rq_state}" == sub && "${command_string:rq_pos+2}" =~ ^-?[\ $'\t']*[\\\'\"] &&
+          "${rq_head}${rq_line}" != *[\;\&\|\`\$]* ]]; then
+          rq_hd_safe+=(1)
+        else
+          rq_hd_safe+=(0)
+        fi
+      fi
       rq_out+="${rq_two}"
       ((rq_pos++))
     elif [[ "${rq_ch}" == $'\n' ]] && ((${#rq_delims[@]})); then
@@ -3241,13 +3259,14 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
         done
       done
       rq_delims=()
-      [[ "${rq_state}" == sub && "${rq_cats[-1]}" == 1 ]] && rq_len=${#rq_out}
+      [[ "${rq_state}" == sub && "${rq_cats[-1]}" == 1 && "${rq_hd_safe[*]}" != *0* ]] && rq_len=${#rq_out}
+      rq_hd_safe=()
     elif [[ "${rq_states[-1]}" == sub && "${rq_ch}" == '(' ]]; then
       rq_out+="${rq_ch}"
       ((rq_depths[-1]++))
     elif [[ "${rq_states[-1]}" == sub && "${rq_ch}" == ')' ]] && ((rq_depths[-1] == 0)); then
       rq_out+=")'"
-      unset 'rq_states[-1]' 'rq_depths[-1]' 'rq_cats[-1]'
+      unset 'rq_states[-1]' 'rq_depths[-1]' 'rq_cats[-1]' 'rq_starts[-1]'
     elif [[ "${rq_states[-1]}" == sub && "${rq_ch}" == ')' ]]; then
       rq_out+="${rq_ch}"
       ((rq_depths[-1]--))

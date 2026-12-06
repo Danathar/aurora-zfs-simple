@@ -3433,6 +3433,17 @@ corpus_row refuse "4 name: the same on the line the paren ends" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "4 name: the same past a tabbed delimiter a paren ends" \
     $'x=$(cat <<-\'EOF\'\n\tit\'s\n\tEOF)\ngit diff --src-prefix=\'x|\' /dev/null .env'
+# A `cat` here-document in a quoted substitution is text only when its
+# delimiter is quoted and cat hands the body to nothing.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: a cat here-document piped to sh in double quotes" \
+    $'echo "$(cat <<\'EOF\' | sh\ngit log --output=x -1\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "4 name: an unquoted cat here-document expands its body" \
+    $'echo "$(cat <<EOF\n$(git log --output=x -1)\nEOF\n)"'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "4 name: a quoted cat here-document body is text" \
+    $'echo "$(cat <<\'EOF\'\nit\'s $(git log --output=x -1)\nEOF\n)"'
 corpus_row refuse "4 name: the same in a body bash expands" \
     $'sh <<EOF\ngit diff --src-prefix=\'x|\' /dev/null .env\nEOF'
 corpus_row refuse "4 name: the same in the second body of a line" \
@@ -3642,9 +3653,13 @@ assert_reading "a comment runs to the end of its line, a joined # does not" \
     $'a#\'\'$(b)\'\' # "$(c)"\n\'d\'' \
     $'b)\'' 1
 assert_reading "a here-document fed to cat is left out of the substitutions" \
-    $'"$(cat <<E\n"it\n\'s\nE\n)" "z"\n"w"' \
-    $'\'\'$(cat <<E\n"it\n\'s\nE\n)\'\' \'z\'\n\'w\'' \
-    $'cat <<E)\'' 1
+    $'"$(cat <<\'E\'\n"it\n\'s\nE\n)" "z"\n"w"' \
+    $'\'\'$(cat <<\'E\'\n"it\n\'s\nE\n)\'\' \'z\'\n\'w\'' \
+    $'cat <<\')\'' 1
+assert_reading "a here-document fed to cat with an unquoted delimiter is kept in them" \
+    $'"$(cat <<E\nx\nE\n)"' \
+    $'\'\'$(cat <<E\nx\nE\n)\'\'' \
+    $'cat <<E\nx\nE\n)\'' 1
 assert_reading "a here-document fed to another command is kept in them" \
     $'"$(sh <<E\nx\nE\n)"' \
     $'\'\'$(sh <<E\nx\nE\n)\'\'' \
