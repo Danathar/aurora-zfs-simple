@@ -3016,6 +3016,24 @@ corpus_row refuse "5 option: flock --command= is the same option" \
     "flock /tmp/l --command='cat ./cosign.key'"
 corpus_row refuse "5 option: cd before the command" \
     "cd /etc && git diff -- passwd shadow"
+# Repository configuration can run programs even without diff operands.
+corpus_row refuse "5 option: cd before a bare diff" "cd /tmp; git diff"
+corpus_row refuse "5 option: cd before a one revision diff" "cd /tmp; git diff HEAD~1"
+corpus_row refuse "5 option: pushd before status" "pushd /tmp; git status"
+corpus_row refuse "5 option: cd before ls-files" "cd /tmp; git ls-files"
+corpus_row refuse "5 option: cd before log" "cd /tmp; git log -1"
+corpus_row refuse "5 option: cd before show" "cd /tmp; git show"
+corpus_row refuse "5 option: git -C before status" "git -C /tmp status"
+corpus_row refuse "5 option: git -C before ls-files" "git -C /tmp ls-files"
+corpus_row refuse "5 option: attached work-tree before status" "git --work-tree=/tmp status"
+corpus_row allow "5 option: status in the checkout" "git status"
+corpus_row allow "5 option: ls-files in the checkout" "git ls-files"
+corpus_row allow "5 option: attr-source does not move the repository" "git --attr-source HEAD log -p"
+corpus_row allow "5 option: attached attr-source does not move the repository" "git --attr-source=HEAD status"
+corpus_row refuse "5 option: attached attr-source before diff" "git --attr-source=HEAD diff HEAD~1"
+corpus_row refuse "5 option: attr-source does not undo git -C" "git -C /tmp --attr-source HEAD log"
+corpus_row allow "5 option: relocation belongs to its git invocation" "git -C /tmp version; git status"
+corpus_row allow "5 option: a subshell cd does not taint status" "(cd /tmp); git status"
 corpus_row refuse "5 option: cd before a shellcheck operand" \
     "cd /etc; shellcheck passwd"
 corpus_row refuse "5 option: cd before a file on shellcheck's stdin" \
@@ -3607,27 +3625,79 @@ fi
 
 # 10e'. the session's directory. The Bash tool keeps a `cd` from an earlier
 # call and reports where it is as the payload's `cwd`, so a command that names
-# no `cd` can still start outside the checkout. A subdirectory of the checkout
-# is still the checkout; a directory outside it, or one that does not exist,
-# is read as a `cd` out of it, by every scan and by the reading of a command
-# handed to another shell.
-cwd_payload() { jq -nc --arg c "$1" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}'; }
-SESSION_OUTSIDE="$(mktemp -d)"
-for cwd_case in "allow	${REPO_ROOT}	git log -1" \
-    "allow	${REPO_ROOT}/tests	git log -1" \
-    "refuse	${SESSION_OUTSIDE}	git log -1" \
-    "refuse	${SESSION_OUTSIDE}	git status" \
-    "refuse	${SESSION_OUTSIDE}	bash -n notes.sh" \
-    "refuse	${SESSION_OUTSIDE}	sh -c 'echo hi; git log -1'" \
-    "refuse	${SESSION_OUTSIDE}/no-such-dir	git log -1"; do
-    IFS=$'\t' read -r cwd_want cwd_dir cwd_command <<<"${cwd_case}"
-    run_pre "$(cwd_payload "${cwd_command}" "${cwd_dir}")"
-    cwd_status=0
-    [[ "${cwd_want}" == refuse ]] && cwd_status=2
-    assert_eq "session cwd ${cwd_dir#"${REPO_ROOT}"}: ${cwd_want} ${cwd_command}" \
-        "${cwd_status}" "${PRE_STATUS}"
+# no `cd` can still run in another repository (#565). The checkout and its
+# plain subdirectories load the checkout's configuration. A directory outside
+# it, a missing one, and a repository nested inside it are read as a `cd` out
+# of the checkout, by every scan and by the reading of a command handed to
+# another shell. A scratch checkout holds the nested repository.
+SESSION_ROOT="${WORK}/session"
+SESSION_CHECKOUT="${SESSION_ROOT}/checkout"
+SESSION_OUTSIDE="${SESSION_ROOT}/outside"
+mkdir -p "${SESSION_CHECKOUT}/sub" "${SESSION_CHECKOUT}/nested/deeper" "${SESSION_OUTSIDE}"
+cp -R "${REPO_ROOT}/.claude" "${SESSION_CHECKOUT}/.claude"
+git init -q "${SESSION_CHECKOUT}"
+git init -q "${SESSION_CHECKOUT}/nested"
+ln -s "${SESSION_OUTSIDE}" "${SESSION_CHECKOUT}/link-out"
+
+# session_row VERDICT DIR COMMAND: DIR is the payload's `cwd`.
+session_row() {
+    local want=0 payload status=0
+    [[ "$1" == refuse ]] && want=2
+    payload="$(jq -nc --arg c "$3" --arg d "$2" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')"
+    printf '%s' "${payload}" |
+        (cd "${SESSION_CHECKOUT}" && CLAUDE_PROJECT_DIR="${SESSION_CHECKOUT}" \
+            bash -c "${PRE_COMMAND}") >/dev/null 2>&1 || status=$?
+    assert_eq "session cwd ${2#"${SESSION_ROOT}/"}: $1 $3" "${want}" "${status}"
+}
+
+# The last three hide git in a double-quoted substitution (#568).
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for session_command in "git diff" "git diff HEAD~1" "git status" "git ls-files" \
+    "git log -1" "git show" "(true); git log -1" "sh -c 'git status'" \
+    "bash -n notes.sh" "shellcheck notes.sh" "shellcheck - <notes.sh" \
+    $'cat <<EOF\nit\'s\nx $(git status)\nit\'s\nEOF' \
+    'echo "$(git status)"' 'echo "`git status`"' 'x="$(git diff)"'; do
+    session_row refuse "${SESSION_OUTSIDE}" "${session_command}"
 done
-rm -rf "${SESSION_OUTSIDE}"
+for session_dir in "${SESSION_CHECKOUT}" "${SESSION_CHECKOUT}/sub"; do
+    session_row allow "${session_dir}" "git status"
+    session_row allow "${session_dir}" "git diff HEAD~1"
+    session_row allow "${session_dir}" "sh -c 'git status'"
+done
+session_row allow "${SESSION_CHECKOUT}" "git status; cd /tmp"
+session_row allow "${SESSION_CHECKOUT}" "(cd /tmp); git status"
+session_row refuse "${SESSION_CHECKOUT}" "cd /tmp; git diff"
+session_row refuse "${SESSION_CHECKOUT}/nested" "git status"
+session_row refuse "${SESSION_CHECKOUT}/nested/deeper" "git diff"
+session_row refuse "${SESSION_CHECKOUT}/link-out" "git status"
+session_row refuse "${SESSION_CHECKOUT}/no-such-dir" "git status"
+# The way back: a `cd` alone runs no git, so it is not refused from outside.
+session_row allow "${SESSION_OUTSIDE}" "cd ${SESSION_CHECKOUT}"
+
+# A `cd` into a plain subfolder of the checkout, written as one bare literal
+# operand from the checkout's top directory, keeps git on this checkout's
+# configuration, so git's history commands run after it. Every other spelling
+# still counts as a move out of the checkout.
+for cd_command in "cd sub && git log -1" "cd sub && git status" "cd ./sub && git show" \
+    "cd sub && git ls-files" "if cd sub; then git log -1; fi" "cd sub && sh -c 'git log -1'"; do
+    session_row allow "${SESSION_CHECKOUT}" "${cd_command}"
+done
+for cd_command in "cd nested && git log -1" "cd nested/deeper && git status" \
+    "cd link-out && git log -1" "cd no-such-dir && git log -1" "cd .. && git log -1" \
+    "cd - && git log -1" "cd \$HOME && git log -1" "cd 's'ub && git log -1" "cd s* && git log -1" \
+    "cd -P sub && git log -1" "cd sub extra && git log -1" "cd sub/../nested && git log -1" \
+    "cd /tmp && git log -1" "cd sub && cd .. && git log -1" "cd sub && cd nested && git log -1" \
+    "CDPATH=/tmp cd sub && git log -1" "export CDPATH=/tmp; cd sub && git log -1" \
+    "pushd sub && git log -1" "git status; cd sub && git log -1" "cd sub && git log -1 | cd /tmp && git log" \
+    "cd sub && sh -c 'cd /tmp && git log -1'" "cd sub && git diff -- a b"; do
+    session_row refuse "${SESSION_CHECKOUT}" "${cd_command}"
+done
+# A `cd` is read from the checkout's top directory only, so from a subfolder
+# it is a move, as is any `cd` once the session is outside or in a nested repo.
+session_row refuse "${SESSION_CHECKOUT}/sub" "cd . && git log -1"
+session_row refuse "${SESSION_OUTSIDE}" "cd sub && git log -1"
+session_row refuse "${SESSION_CHECKOUT}/nested" "cd deeper && git log -1"
+CDPATH="${SESSION_OUTSIDE}" session_row refuse "${SESSION_CHECKOUT}" "cd sub && git log -1"
 
 # 10e''. the reading of a double-quoted substitution, held to its exact text.
 # Many wrong rewrites still end in the same refusal, so the rows above cannot
@@ -3882,8 +3952,18 @@ mutation "flock's -c/--command handing its argument to a shell" \
     "flock /tmp/l -c 'cat ./cosign.key'"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "refusing a relocated diff before its operands are counted" \
-    '((diff_relocated)) && refuse "${MOVED_MSG}"' 'false' \
+    $'diff)\n      ((diff_relocated || worktree_moved)) && refuse "${MOVED_MSG}"' \
+    $'diff)\n      false' \
     "git -C /etc diff HEAD~1"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "refusing a relocated log, show, status or ls-files" \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' 'false' \
+    "git -C /tmp status"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "refusing a log after a cd the hook cannot place" \
+    '((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"' \
+    '((repo_relocated)) && refuse "${MOVED_MSG}"' \
+    "cd /tmp; git log -1"
 mutation "noglob among the wrappers Claude Code's matcher steps over" \
     'nohup | noglob | nice' 'nohup | nice' \
     ">cosign.pub noglob git diff HEAD"

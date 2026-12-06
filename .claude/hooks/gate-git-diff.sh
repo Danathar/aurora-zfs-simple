@@ -382,7 +382,7 @@ SHALLOW_FILE_MSG='blocked: `git --shallow-file FILE` (and `--shallow-file=FILE`)
 GIT_GLOB_MSG='blocked: an unquoted glob character (*, ? or a bracket) in a word of a git invocation is expanded by bash before git sees it, so the operands this gate counted are not the operands git receives: `git diff /etc/passwd*` is one word here and two plain files at git, which prints the diff between them, and `git diff .env*` is that same read of two untracked files inside the checkout -- the plain-file mode reached with one operand written and no flag anywhere. Expanding it correctly means reimplementing bash inside a hook, so it is refused instead, as it already is in a shellcheck and a bash -n invocation. Quote the pathspec (`git diff -- '"'"'tests/*.sh'"'"'`), which is the spelling git expands itself, or write the paths out.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
-MOVED_MSG='blocked: this string changes the directory the paths in it are resolved against -- a `cd` or `pushd` before the command, `env -C DIR`, or git'"'"'s own -C, --work-tree, --namespace, --super-prefix or --attr-source -- and the containment test here runs against this checkout while the command opens paths under the new directory. So every operand looked local and none was: `git -C /home/dev diff -- .bashrc .profile` printed two files out of the home directory as a plain-file diff, and `cd /home/dev && shellcheck .bashrc` printed one back through the source line it echoes. Operands are undecidable once the directory moves, so the two-operand diff, a shellcheck or bash -n operand and a file on the stdin of either are refused there. Run the command from the checkout with its paths spelled relative to it.'
+MOVED_MSG='blocked: this string changes the directory the paths in it are resolved against -- a `cd` or `pushd` before the command, `env -C DIR`, or git'"'"'s own -C, --work-tree, --namespace, --super-prefix or --attr-source; or an earlier call left the Bash session outside this checkout or in another repository inside it (the payload'"'"'s `cwd`), and then `cd` back to the checkout as a command of its own -- and the containment test here runs against this checkout while the command opens paths under the new directory. So every operand looked local and none was: `git -C /home/dev diff -- .bashrc .profile` printed two files out of the home directory as a plain-file diff, and `cd /home/dev; shellcheck .bashrc` printed one back through the source line it echoes. Git can also load and run programs from the configuration of the other repository, so diff, log, show, status and ls-files are refused there, as are shellcheck or bash -n operands and files on their stdin. Run the command from the checkout with its paths spelled relative to it.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
 WRAPPER_SHELL_MSG='blocked: `flock -c COMMAND` (and `--command=COMMAND`) hands the string to a shell rather than passing it as an ordinary command word -- `flock --help` documents `-c, --command <command>` as running a single command string through the shell -- so `git status; flock /tmp/l -c '"'"'cat ./cosign.key'"'"'` runs the read past the Read(./cosign.key) deny rule with `git status` alone matching the allow row this string is judged against. This scan reads words, not a nested shell program inside one, so that string is never re-parsed for a gated name hiding in it; the option is refused outright, the way env -S is. Run the command flock would run as a command of its own.'
@@ -433,20 +433,39 @@ command_string="$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
 
+# Whether git run in `$1` loads the checkout's own configuration: the directory
+# resolves, it is the checkout or under it, and no directory from it up to the
+# checkout holds a `.git` of its own, as a nested clone or an unpacked archive
+# would. (A bare repository found that way is already refused by the
+# safe.bareRepository setting in .claude/settings.json.)
+# The body is a subshell, so its `cd` and its variables end with it.
+session_dir_in_checkout() (
+  root="$(pwd -P)"
+  cd -- "$1" 2>/dev/null || exit 1
+  dir="$(pwd -P)"
+  while [[ "${dir}" == "${root}"/* ]]; do
+    [[ ! -e "${dir}/.git" ]] || exit 1
+    dir="${dir%/*}"
+  done
+  [[ "${dir}" == "${root}" ]]
+)
+
 # The Bash tool keeps a `cd` from an earlier call, and the payload's `cwd` is
-# the directory the command runs in. A command that names no `cd` of its own
-# can still start outside the checkout, where `git diff -- notes.txt .env` is
-# a plain-file read of two files there. A `cwd` outside the checkout, or one
-# that cannot be resolved, starts every scan below as though the string had
-# begun with a `cd` out of it. A payload with no `cwd` runs from here. The
-# readings of a nested command below are handed the same `cwd`.
+# the directory the command runs in. So a command that names no `cd` of its own
+# can still run in another repository, and load the programs its configuration
+# names (#565). Such a `cwd` starts the scans below as though the string had
+# begun with a `cd` out of the checkout. A payload with no `cwd` runs from here.
+# The readings of a nested command below are handed the same `cwd`.
 session_cwd="$(printf '%s' "${payload}" | jq -r '.cwd // empty')"
-session_moved=0
-if [[ -n "${session_cwd}" ]]; then
-  project_root="$(pwd -P)"
-  session_dir="$(cd "${session_cwd}" 2>/dev/null && pwd -P)"
-  [[ "${session_dir}" == "${project_root}" || "${session_dir}" == "${project_root}"/* ]] ||
-    session_moved=1
+session_moved=2
+if [[ -z "${session_cwd}" ]] || session_dir_in_checkout "${session_cwd}"; then
+  session_moved=0
+fi
+# Whether the session already stands in the checkout's top directory, which is
+# where a literal `cd` operand is resolved from (see `cd_operand_stays_inside`).
+session_at_root=0
+if [[ -z "${session_cwd}" ]] || [[ "$(cd -- "${session_cwd}" 2>/dev/null && pwd -P)" == "$(pwd -P)" ]]; then
+  session_at_root=1
 fi
 
 # The shape of every brace expansion bash performs: a `{`, then a `,` or a
@@ -992,6 +1011,31 @@ name_is_literal() {
   return 0
 }
 
+# Whether the `cd` at word `$1` provably lands in a plain subfolder of this
+# checkout, so that git run after it still loads this checkout's configuration.
+# Only the plainest spelling qualifies, and anything else is left to latch as a
+# move: one operand, written bare from a short set of path characters (no
+# quote, `$`, glob, `~`, brace, option or `-`), then a separator or the end of
+# the string; the session standing in the checkout's top directory, which is
+# where the operand is resolved from; no `CDPATH` in the environment or the
+# string, since that makes bash search other directories for a relative
+# operand; this the first command the string runs, so nothing before it can
+# have created a nested repository there; and the directory passing
+# `session_dir_in_checkout` now. A second `cd` is never read this way, as it
+# would resolve from the first one's directory.
+cd_operand_stays_inside() {
+  local at="$1" operand="${raw_words[$1 + 1]:-}"
+  ((session_at_root)) || return 1
+  [[ -z "${CDPATH:-}" && "${command_string}" != *CDPATH* ]] || return 1
+  [[ "${kinds[at + 1]:-}" == word && "${words[at + 1]:-}" == "${operand}" ]] || return 1
+  if ((at + 2 < ${#words[@]})); then
+    [[ "${kinds[at + 2]}" == sep ]] || return 1
+  fi
+  [[ "${operand}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./+-]*$ ]] || return 1
+  [[ "${operand}" != . && "${operand}" != .. ]] || return 1
+  session_dir_in_checkout "${operand}"
+}
+
 # The word as bash hands it to the command, into `unquoted`: quotes removed,
 # and a backslash dropped where it escapes the next character -- anywhere
 # outside quotes, and inside double quotes only before $, a backtick, " or \
@@ -1056,6 +1100,8 @@ after_wrapper=0        # a wrapper ran: every remaining word may be the name
 command_names=()       # 1 at each index that names, or may name, a command
 name_assignments=()    # 1 at each assignment this scan skipped before a name
 moves_dir=()           # 1 at each name that moves the shell's working directory
+cd_stays_inside=()     # 1 at each such `cd` that provably lands in a plain checkout subfolder
+cd_names_seen=0        # command names read so far, for the first-command test below
 xargs_names=()         # 1 at each `xargs` in a position a command's name may take
 argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
 xargs_state=0          # 1: xargs's own options are being read; 2: after its `--`
@@ -1332,6 +1378,15 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   cd | pushd | popd) moves_dir[idx]=1 ;;
   *) ;;
   esac
+  # A `cd` that provably stays in a plain subfolder of the checkout still
+  # latches `worktree_moved`, because the operands the scans resolve are then
+  # read from the wrong directory; but it does not latch the value that
+  # refuses git's history commands, which only care that the repository git
+  # finds is this one (#565).
+  if [[ "${word}" == cd ]] && ((cd_names_seen == 0)) && cd_operand_stays_inside "${idx}"; then
+    cd_stays_inside[idx]=1
+  fi
+  cd_names_seen=$((cd_names_seen + 1))
   command_names[idx]=1
   # The command xargs runs, when it is not a wrapper, keyword or assignment
   # (each of which went on above): the words after it are its arguments.
@@ -1883,7 +1938,13 @@ worktree_stack=()
 # already does for the name scan above.
 worktree_in_backtick=0
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
-  ((${moves_dir[idx]:-0})) && worktree_moved=1
+  if ((${moves_dir[idx]:-0})); then
+    if ((${cd_stays_inside[idx]:-0})); then
+      ((worktree_moved)) || worktree_moved=1
+    else
+      worktree_moved=2
+    fi
+  fi
   case "${kinds[idx]}" in
   sep)
     # shellcheck disable=SC2016 # the literal `$(` is the separator's name
@@ -2577,6 +2638,7 @@ skip_git_option_value=0
 in_shellcheck=0
 skip_shellcheck_option_value=0
 diff_relocated=0 # a git global option has moved this invocation's own paths
+repo_relocated=0 # a git global option may select a different repository
 # `cd`'s effect here is scoped the way bash itself scopes it: a `(...)`
 # subshell's or a `$(...)`/backtick substitution's own `cd` cannot reach
 # the shell around it, so `worktree_stack` saves `worktree_moved` at each
@@ -2590,7 +2652,13 @@ worktree_in_backtick=0
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   word="${words[idx]}"
   kind="${kinds[idx]}"
-  ((${moves_dir[idx]:-0})) && worktree_moved=1
+  if ((${moves_dir[idx]:-0})); then
+    if ((${cd_stays_inside[idx]:-0})); then
+      ((worktree_moved)) || worktree_moved=1
+    else
+      worktree_moved=2
+    fi
+  fi
   # Checked before the command-boundary case below, because a backtick is one
   # of the separators and that case consumes it.
   #
@@ -2673,6 +2741,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # A git global option belongs to the invocation it was written in, not to
     # a later one: `git -C sub status; git diff a b` is two commands.
     diff_relocated=0
+    repo_relocated=0
     # Unlike `in_git`, this does not latch past a command boundary. The
     # refusal below is about one command's own operands, so a path belonging
     # to some later command of the string is not its business.
@@ -2883,11 +2952,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # two-operand test below still run for a plain relocation-free
     # `git diff` that later turns out unresolved some other way.
     -C | --work-tree | --namespace | --super-prefix | --attr-source)
+      [[ "${word}" == --attr-source ]] || repo_relocated=1
       diff_relocated=1
       skip_git_option_value=1
       continue
       ;;
     --work-tree=* | --namespace=* | --super-prefix=* | --attr-source=*)
+      [[ "${word}" == --attr-source=* ]] || repo_relocated=1
       diff_relocated=1
       continue
       ;;
@@ -2895,15 +2966,20 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     esac
     # git-level options such as --no-pager sit between `git` and the subcommand.
     [[ "${word}" == -* ]] && continue
-    # Once the shell's directory has moved, git loads the configuration of
-    # whatever repository it lands in, one this gate never read: a planted
-    # `diff.external` runs on `git diff` with no operand at all, and a
-    # textconv driver on `git log -p` or `git show`. Where the move lands
-    # cannot be told from here, so every git subcommand is refused there,
-    # not only the two-operand diff below (#565).
-    ((worktree_moved)) && refuse "${MOVED_MSG}"
+    # Git may load executable settings from a different repository even when
+    # no file operands are present. So these subcommands are refused after a
+    # `cd` in the string, in a session already in another directory
+    # (`session_moved`), and after a git option that relocates them.
+    case "${word}" in
+    diff)
+      ((diff_relocated || worktree_moved)) && refuse "${MOVED_MSG}"
+      ;;
+    log | show | status | ls-files)
+      ((repo_relocated || worktree_moved > 1)) && refuse "${MOVED_MSG}"
+      ;;
+    *) ;;
+    esac
     if [[ "${word}" == "diff" ]]; then
-      ((diff_relocated)) && refuse "${MOVED_MSG}"
       in_diff=1
       operands=0
       unresolved=0
@@ -3337,12 +3413,19 @@ unlisted_program_refusal() {
   # so what the command hands to a shell or to eval starts in whatever
   # directory it left: `cd /tmp && sh -c 'git diff -- x .env'` runs git
   # outside any repository, where two operands are a plain-file diff. The
-  # string is read as it would be after a `cd`, as for find -execdir above;
-  # a `cd` that stays inside the checkout is over-refused, as `cd tests &&
-  # git log -1` is already.
+  # string is read as it would be after a `cd`, as for find -execdir above.
+  # A `cd` that provably lands in a plain subfolder of the checkout
+  # (`cd_stays_inside`) is carried into that reading as written, so `cd tests
+  # && sh -c 'git log -1'` still runs; any other move is read as `cd /`.
   if [[ -z "${moved}" ]]; then
     for ((pos = 0; pos < first; pos++)); do
-      ((${moves_dir[pos]:-0})) && moved='cd / && '
+      ((${moves_dir[pos]:-0})) || continue
+      if ((${cd_stays_inside[pos]:-0})); then
+        moved="cd ${raw_words[pos + 1]} && "
+      else
+        moved='cd / && '
+        break
+      fi
     done
   fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do

@@ -41,31 +41,23 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 CANONICAL_SHA256="9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
-# be allowed; this repository's gate is stricter and refuses them anyway, and
-# the owner decided to keep it that way (Danathar/aurora-zfs-simple#523).
+# be allowed; this repository's gate is stricter and refuses them anyway.
 # Each id here is expected to be REFUSED by the gate. The list is checked both
 # ways below: a row on it that the gate now allows fails, and so does an id that
 # is not an allow row the gate reaches, so an entry cannot go stale.
 #
 #   config-removal-allow-env-split-other-u  `env -S -u FOO git log -1`: the gate
 #       refuses every `env -S` / `--split-string`, because the split string is a
-#       command its word scans never see.
-#   dir-change-allow-inside, compound-allow-if-cd-inside and
-#   dir-change-allow-inside-shell  `cd tests && git log -1` and its `if` and
-#       `sh -c` spellings: once a `cd` has moved the shell, git loads the
-#       configuration of whatever repository it lands in, and the gate does
-#       not work out where a `cd` lands, so every git command after one is
-#       refused (#565).
+#       command its word scans never see. The owner decided to keep it that way
+#       (Danathar/aurora-zfs-simple#523, which covered this row only).
 #   dir-change-cdpath-allow-dot-slash and dir-change-cdpath-allow-root
 #       `CDPATH=/tmp; cd ./tests && git log -1` and `... cd "$CLAUDE_PROJECT_DIR"
 #       && ...`: bash does not consult CDPATH for these, so the corpus allows
-#       them, but the gate does not work out where a `cd` lands and refuses
-#       every git command after one, CDPATH or not (#565).
+#       them, but the gate lets git log run after a `cd` only for a bare literal
+#       operand with no CDPATH in the string, and refuses every other move
+#       (#565).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
-    dir-change-allow-inside
-    compound-allow-if-cd-inside
-    dir-change-allow-inside-shell
     dir-change-cdpath-allow-dot-slash
     dir-change-cdpath-allow-root
 )
@@ -291,6 +283,9 @@ fi
 project="$(mktemp -d)"
 outside="$(mktemp -d)"
 cp -R "${REPO_ROOT}/.claude" "${project}/.claude"
+# The directory-change rows `cd tests` into a plain subfolder of the checkout;
+# the gate allows that only when the folder exists and holds no repository.
+mkdir "${project}/tests"
 (
     cd "${project}" || exit 1
     git init -q . &&
