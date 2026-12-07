@@ -3633,10 +3633,12 @@ fi
 SESSION_ROOT="${WORK}/session"
 SESSION_CHECKOUT="${SESSION_ROOT}/checkout"
 SESSION_OUTSIDE="${SESSION_ROOT}/outside"
-mkdir -p "${SESSION_CHECKOUT}/sub" "${SESSION_CHECKOUT}/nested/deeper" "${SESSION_OUTSIDE}"
+mkdir -p "${SESSION_CHECKOUT}/sub/inner" "${SESSION_CHECKOUT}/inner" "${SESSION_CHECKOUT}/nested/deeper" "${SESSION_OUTSIDE}"
 cp -R "${REPO_ROOT}/.claude" "${SESSION_CHECKOUT}/.claude"
 git init -q "${SESSION_CHECKOUT}"
 git init -q "${SESSION_CHECKOUT}/nested"
+# `inner` is a plain folder at the top and a nested repository under `sub`.
+git init -q "${SESSION_CHECKOUT}/sub/inner"
 ln -s "${SESSION_OUTSIDE}" "${SESSION_CHECKOUT}/link-out"
 
 # session_row VERDICT DIR COMMAND: DIR is the payload's `cwd`.
@@ -3698,6 +3700,23 @@ session_row refuse "${SESSION_CHECKOUT}/sub" "cd . && git log -1"
 session_row refuse "${SESSION_OUTSIDE}" "cd sub && git log -1"
 session_row refuse "${SESSION_CHECKOUT}/nested" "cd deeper && git log -1"
 CDPATH="${SESSION_OUTSIDE}" session_row refuse "${SESSION_CHECKOUT}" "cd sub && git log -1"
+# The rows above are each refused by more than one rule, so these hold the
+# rest of #572's list one rule at a time. From `sub`, `cd inner` lands in the
+# nested repository, though `inner` at the top is a plain folder: only the
+# session's own directory being the top makes the hook's reading of the
+# operand true.
+session_row refuse "${SESSION_CHECKOUT}/sub" "cd inner && git log -1"
+# The word after `cd` is the target of a redirection, not its operand, so
+# this `cd` goes to the home folder.
+session_row refuse "${SESSION_CHECKOUT}" "cd <sub && git log -1"
+# `.` is no subfolder: only a plain folder name is read as staying inside.
+session_row refuse "${SESSION_CHECKOUT}" "cd . && git log -1"
+# A variable of the hook's own from the environment marks no `cd` as staying
+# inside: the hook declares it empty before reading the string.
+cd_stays_inside=1 session_row refuse "${SESSION_CHECKOUT}" "cd /tmp && git log -1"
+# The `cd` that stays inside is carried into the reading of a string handed to
+# a shell, where `git diff` after it is refused as it is outside one.
+session_row refuse "${SESSION_CHECKOUT}" "cd sub && sh -c 'git diff'"
 
 # 10e''. the reading of a double-quoted substitution, held to its exact text.
 # Many wrong rewrites still end in the same refusal, so the rows above cannot

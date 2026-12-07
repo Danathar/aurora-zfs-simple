@@ -52,3 +52,12 @@
 .claude/hooks/gate-git-diff.sh	delete	rq_depths=(0)   # the open `(` inside each sub
 .claude/hooks/gate-git-diff.sh	delete	rq_cats=()      # 1 for each sub whose command is `cat`
 .claude/hooks/gate-git-diff.sh	delete	rq_starts=()    # where each sub's text starts
+#
+# The `cd` a string handed to a shell or eval is read after, the plain
+# subfolder one and the `cd /` one: the hook sets its moved-directory latch
+# at the `cd` whichever connector follows it, and a `cd` before `||` is still
+# the first command and still a separator ahead of the next, so the reading
+# of `cd sub || cmd` and of `cd / || cmd` refuses what `cd sub && cmd` and
+# `cd / && cmd` refuse (#572).
+.claude/hooks/gate-git-diff.sh	&&	moved="cd ${raw_words[pos + 1]} && "
+.claude/hooks/gate-git-diff.sh	&&	moved='cd / && '

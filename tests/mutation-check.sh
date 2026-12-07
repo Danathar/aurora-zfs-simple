@@ -12,9 +12,9 @@ set -euo pipefail
 #
 # For each line that differs from the base revision in a shipped script (every
 # tracked *.sh outside tests/, the same set tests/test-coverage.sh declares),
-# it writes one small edit at a time into a copy of the checkout -- a
-# comparison flipped, `&&` swapped for `||`, an exit status changed, the line
-# replaced by `:` -- and runs the test files that name that script. A test file
+# it writes one small edit into a copy of the checkout -- a comparison flipped,
+# `&&` swapped for `||`, an exit status changed, the line replaced by `:` --
+# and runs the test files that name that script. A test file
 # failing (or timing out) means the edit was caught. An edit no test catches is
 # a survivor, and the run fails unless that exact edit is listed in
 # tests/mutation-survivors.txt with the reason it changes nothing a test could
@@ -29,8 +29,20 @@ set -euo pipefail
 # something else. A changed script with no row stops the run, so a new script
 # cannot be skipped silently.
 #
-# Before any edit, the script's own test files run once on the unedited copy.
-# If they fail there, every edit would look caught, so the run stops instead.
+# Edits run in parallel, because one at a time a large change to the gate hook
+# ran out of budget with half its edits unchecked (issue #572). Each worker has
+# a copy of the checkout of its own and holds one edit in it at a time: an edit
+# in a shared copy would be seen by the other workers' tests. A worker takes
+# the next edit nobody has taken, and writes its verdict only after its copy is
+# restored; an edit with no verdict at the end (a worker that stopped, a copy
+# it could not restore) stops the run rather than counting as anything.
+# Survivors are printed in line order, whatever order the workers finished in.
+#
+# Before any edit, the test files of every changed script run on the unedited
+# copies, in all of them at once. If they fail there, every edit would look
+# caught, so the run stops instead; running them side by side is what shows a
+# test that cannot share the machine with itself (a fixed scratch path, or a
+# time limit it only meets alone) before it turns every edit into a catch.
 #
 # EXCLUDED_TARGETS are the scripts the shell suite cannot reach at all: they do
 # their work at the top level inside an image build (tests/test-coverage.sh
@@ -42,6 +54,8 @@ set -euo pipefail
 #                     caught (default 300)
 #   MUTATION_BUDGET   seconds for the whole run; edits left when it runs out
 #                     are reported and the run fails (default 2400)
+#   MUTATION_JOBS     edits run at once, each worker in a copy of its own
+#                     (default: the processor count, from nproc)
 #
 # Exit status: 0 every edit was caught or is listed, 1 an unlisted survivor,
 # 2 the check could not run or ran out of budget.
@@ -91,8 +105,10 @@ die() {
 BASE_REF="${1:-origin/main}"
 TIMEOUT="${MUTATION_TIMEOUT:-300}"
 BUDGET="${MUTATION_BUDGET:-2400}"
+JOBS="${MUTATION_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 [[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] || die "MUTATION_TIMEOUT must be a positive integer, got '${TIMEOUT}'"
 [[ "${BUDGET}" =~ ^[1-9][0-9]*$ ]] || die "MUTATION_BUDGET must be a positive integer, got '${BUDGET}'"
+[[ "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "MUTATION_JOBS must be a positive integer, got '${JOBS}'"
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git checkout"
 cd -- "${REPO_ROOT}" || die "cannot enter ${REPO_ROOT}"
@@ -114,8 +130,9 @@ fi
 
 WORK_DIR="$(mktemp -d)" || die "mktemp failed"
 trap 'rm -rf -- "${WORK_DIR}"' EXIT
-COPY="${WORK_DIR}/copy"
-cp -a -- "${REPO_ROOT}" "${COPY}" || die "cannot copy the checkout"
+CLAIMS="${WORK_DIR}/claims"
+VERDICTS="${WORK_DIR}/verdicts"
+mkdir -- "${CLAIMS}" "${VERDICTS}" || die "cannot make the work directories"
 
 trim() {
     local text="$1"
@@ -148,22 +165,27 @@ not_deletable() {
     return 1
 }
 
-# run_tests: 0 when every test file naming the target passes.
+# run_tests <copy> <test file>...: 0 when every test file passes in that copy.
 run_tests() {
-    local test_file
-    for test_file in "${target_tests[@]}"; do
-        (cd -- "${COPY}" && timeout "${TIMEOUT}" "${BASH}" "${test_file}") >/dev/null 2>&1 || return 1
+    local copy="$1" test_file
+    shift
+    for test_file in "$@"; do
+        (cd -- "${copy}" && timeout "${TIMEOUT}" "${BASH}" "${test_file}") >/dev/null 2>&1 || return 1
     done
     return 0
 }
 
-started=${SECONDS}
-caught=0
-listed=0
-survived=0
-skipped_budget=0
-invalid=0
-survivor_report=""
+now() { printf '%(%s)T' -1; }
+deadline=$(($(now) + BUDGET))
+
+# Every edit, in the order the report lists them: by script, then by line.
+# Index i of each array is one edit.
+checked_targets=()
+edit_target=()
+edit_line=()
+edit_operator=()
+edit_mutated=()
+edit_key=()
 
 for target in "${targets[@]}"; do
     for excluded in "${EXCLUDED_TARGETS[@]}"; do
@@ -180,7 +202,7 @@ for target in "${targets[@]}"; do
     for test_file in "${target_tests[@]}"; do
         [[ -f "${test_file}" ]] || die "TESTS_FOR names ${test_file} for ${target}, and it does not exist"
     done
-    run_tests || die "the tests for ${target} fail before any edit (${target_tests[*]}); fix them or the host first"
+    checked_targets+=("${target}")
 
     mapfile -t original <"${target}"
     for line_number in "${lines[@]}"; do
@@ -199,31 +221,116 @@ for target in "${targets[@]}"; do
         fi
 
         for edit in "${edits[@]}"; do
-            operator_name="${edit%%$'\t'*}"
-            mutated="${edit#*$'\t'}"
-            key="${target}"$'\t'"${operator_name}"$'\t'"${trimmed}"
-            if ((SECONDS - started >= BUDGET)); then
-                skipped_budget=$((skipped_budget + 1))
-                continue
-            fi
-            mutant=("${original[@]}")
-            mutant[line_number - 1]="${mutated}"
-            printf '%s\n' "${mutant[@]}" >"${COPY}/${target}"
-            if ! "${BASH}" -n "${COPY}/${target}" 2>/dev/null; then
-                invalid=$((invalid + 1))
-            elif ! run_tests; then
-                caught=$((caught + 1))
-            elif [[ -n "${accepted[${key}]+set}" ]]; then
-                listed=$((listed + 1))
-            else
-                survived=$((survived + 1))
-                survivor_report+="SURVIVED ${target}:${line_number} [${operator_name}] $(trim "${mutated}")"$'\n'
-                survivor_report+="    ledger line if it is equivalent: ${key//$'\t'/<TAB>}"$'\n'
-            fi
-            cp -p -- "${target}" "${COPY}/${target}" || die "cannot restore ${target} in the copy"
+            edit_target+=("${target}")
+            edit_line+=("${line_number}")
+            edit_operator+=("${edit%%$'\t'*}")
+            edit_mutated+=("${edit#*$'\t'}")
+            edit_key+=("${target}"$'\t'"${edit%%$'\t'*}"$'\t'"${trimmed}")
         done
     done
 done
+edit_count=${#edit_target[@]}
+
+# worker <copy>: take each edit no other worker has taken (mkdir is the lock),
+# run it in this copy, restore the copy, then record the verdict. A worker that
+# cannot restore its copy stops without a verdict for that edit.
+worker() {
+    local copy="$1" i verdict target
+    local -a mutant tests
+    for ((i = 0; i < edit_count; i++)); do
+        mkdir -- "${CLAIMS}/${i}" 2>/dev/null || continue
+        target="${edit_target[i]}"
+        if (($(now) >= deadline)); then
+            verdict=unrun
+        else
+            mapfile -t mutant <"${target}"
+            mutant[edit_line[i] - 1]="${edit_mutated[i]}"
+            printf '%s\n' "${mutant[@]}" >"${copy}/${target}"
+            read -r -a tests <<<"${TESTS_FOR[${target}]}"
+            if ! "${BASH}" -n "${copy}/${target}" 2>/dev/null; then
+                verdict=invalid
+            elif run_tests "${copy}" "${tests[@]}"; then
+                verdict=passed
+            else
+                verdict=caught
+            fi
+            if ! cp -p -- "${target}" "${copy}/${target}"; then
+                printf 'mutation-check: cannot restore %s in %s\n' "${target}" "${copy}" >&2
+                exit 1
+            fi
+        fi
+        printf '%s\n' "${verdict}" >"${VERDICTS}/${i}.part"
+        mv -- "${VERDICTS}/${i}.part" "${VERDICTS}/${i}"
+    done
+}
+
+caught=0
+listed=0
+survived=0
+skipped_budget=0
+invalid=0
+survivor_report=""
+
+if ((${#checked_targets[@]} > 0)); then
+    printf 'mutation-check: %d workers, each in a copy of the checkout of its own\n' "${JOBS}"
+    copies=()
+    for ((w = 1; w <= JOBS; w++)); do
+        cp -a -- "${REPO_ROOT}" "${WORK_DIR}/copy-${w}" || die "cannot copy the checkout"
+        copies+=("${WORK_DIR}/copy-${w}")
+    done
+
+    # The unedited tests, one changed script at a time, in every copy at once:
+    # the same load per processor and per copy as the edits below.
+    for target in "${checked_targets[@]}"; do
+        read -r -a target_tests <<<"${TESTS_FOR[${target}]}"
+        pids=()
+        for copy in "${copies[@]}"; do
+            run_tests "${copy}" "${target_tests[@]}" &
+            pids+=("$!")
+        done
+        baseline_failed=0
+        for pid in "${pids[@]}"; do
+            wait "${pid}" || baseline_failed=1
+        done
+        ((baseline_failed == 0)) || die "the tests for ${target} fail before any edit (${target_tests[*]}), run in ${JOBS} copies at once; fix them or the host first"
+    done
+
+    pids=()
+    for copy in "${copies[@]}"; do
+        worker "${copy}" &
+        pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+        wait "${pid}" || true
+    done
+fi
+
+missing=0
+first_missing=""
+for ((i = 0; i < edit_count; i++)); do
+    where="${edit_target[i]}:${edit_line[i]} [${edit_operator[i]}]"
+    verdict=""
+    [[ -f "${VERDICTS}/${i}" ]] && read -r verdict <"${VERDICTS}/${i}"
+    case "${verdict}" in
+    caught) caught=$((caught + 1)) ;;
+    invalid) invalid=$((invalid + 1)) ;;
+    unrun) skipped_budget=$((skipped_budget + 1)) ;;
+    passed)
+        if [[ -n "${accepted[${edit_key[i]}]+set}" ]]; then
+            listed=$((listed + 1))
+        else
+            survived=$((survived + 1))
+            survivor_report+="SURVIVED ${where} $(trim "${edit_mutated[i]}")"$'\n'
+            survivor_report+="    ledger line if it is equivalent: ${edit_key[i]//$'\t'/<TAB>}"$'\n'
+        fi
+        ;;
+    *)
+        missing=$((missing + 1))
+        [[ -n "${first_missing}" ]] || first_missing="${where}"
+        ;;
+    esac
+done
+((missing == 0)) || die "no verdict for ${missing} of ${edit_count} edits, the first ${first_missing}; a worker stopped before it restored its copy"
 
 printf 'mutation-check: %d caught, %d listed as equivalent, %d survived, %d not valid bash, %d not run (budget %ss)\n' \
     "${caught}" "${listed}" "${survived}" "${invalid}" "${skipped_budget}" "${BUDGET}"
