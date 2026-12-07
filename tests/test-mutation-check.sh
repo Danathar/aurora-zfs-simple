@@ -109,6 +109,7 @@ TEST
 output="$(run_check "${WORK_DIR}/caught")"
 assert_status "every edit of the changed line caught: exit 0" 0 "$?"
 assert_contains "the first == flipped and the || swapped are both caught" "${output}" "2 caught, 0 listed as equivalent, 0 survived"
+assert_contains "with MUTATION_JOBS unset, one worker per processor" "${output}" "mutation-check: $(nproc) workers"
 
 # --- Lines that give no edit to run -----------------------------------------
 new_fixture "${WORK_DIR}/comment"
@@ -212,6 +213,65 @@ sed -i 's/== yes ]]/== yes ]] || [[ "${1:-}" == y ]]/' "${WORK_DIR}/budget/ci/bo
 output="$(run_check "${WORK_DIR}/budget" MUTATION_BUDGET=1)"
 assert_status "edits left unchecked when the budget runs out fail the run" 2 "$?"
 assert_contains "the unchecked edits are counted" "${output}" "ran out of budget"
+
+new_fixture "${WORK_DIR}/jobs"
+output="$(run_check "${WORK_DIR}/jobs" MUTATION_JOBS=0)"
+assert_status "a worker count that is not a positive integer stops the run" 2 "$?"
+assert_contains "the bad worker count is named" "${output}" "MUTATION_JOBS must be a positive integer, got '0'"
+
+# --- Edits run in parallel, each worker in a copy of its own (#572) ----------
+# The test file waits until three copies have each run it, so the unedited
+# tests pass only when they run in three separate copies at the same time.
+new_fixture "${WORK_DIR}/parallel"
+mkdir -p "${WORK_DIR}/parallel-seen"
+cat >"${WORK_DIR}/parallel/tests/test-boot-test.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+: >"${SEEN_DIR}/${root##*/}"
+for _ in $(seq 1 100); do
+    (($(ls -- "${SEEN_DIR}" | wc -l) >= 3)) && break
+    sleep 0.2
+done
+(($(ls -- "${SEEN_DIR}" | wc -l) >= 3)) || exit 1
+[[ "$(bash "${root}/ci/boot-test.sh" yes)" == yes ]] || exit 1
+[[ "$(bash "${root}/ci/boot-test.sh" no)" == no ]] || exit 1
+[[ "$(bash "${root}/ci/boot-test.sh" y)" == yes ]] || exit 1
+TEST
+sed -i 's/== yes ]]/== yes ]] || [[ "${1:-}" == y ]]/' "${WORK_DIR}/parallel/ci/boot-test.sh"
+output="$(run_check "${WORK_DIR}/parallel" MUTATION_JOBS=3 SEEN_DIR="${WORK_DIR}/parallel-seen")"
+assert_status "the unedited tests run in every copy at once" 0 "$?"
+assert_contains "MUTATION_JOBS sets the worker count" "${output}" "mutation-check: 3 workers"
+assert_contains "the edits are still each caught" "${output}" "2 caught, 0 listed as equivalent, 0 survived"
+copies_seen="$(find "${WORK_DIR}/parallel-seen" -type f | wc -l)"
+check "each worker ran the tests in a copy of its own" "$((copies_seen == 3 ? 0 : 1))" "saw ${copies_seen} copies"
+
+# The edit of line 7 makes its test slow, so it finishes after the edit of
+# line 8; the report still lists line 7 first.
+new_fixture "${WORK_DIR}/order"
+printf 'echo first >&2\necho second >&2\n' >>"${WORK_DIR}/order/ci/boot-test.sh"
+printf 'grep -q first "${root}/ci/boot-test.sh" || sleep 3\n' >>"${WORK_DIR}/order/tests/test-boot-test.sh"
+output="$(run_check "${WORK_DIR}/order" MUTATION_JOBS=2)"
+assert_status "two survivors fail the run" 1 "$?"
+if [[ "${output}" == *"SURVIVED ci/boot-test.sh:7 "*"SURVIVED ci/boot-test.sh:8 "* ]]; then
+    check "survivors are listed in line order, not the order they finished" 0
+else
+    check "survivors are listed in line order, not the order they finished" 1 "output: ${output}"
+fi
+
+# A copy the worker cannot restore leaves its edit with no verdict, and that
+# stops the run instead of counting the edit as anything. Under the edit, the
+# test turns the script in its copy into a link to nowhere, which cp will not
+# write through.
+new_fixture "${WORK_DIR}/lost"
+cat >"${WORK_DIR}/lost/tests/test-boot-test.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+grep -q 'answer="yes"' "${root}/ci/boot-test.sh" || ln -sfn /nonexistent/mutation-check "${root}/ci/boot-test.sh"
+TEST
+sed -i 's/^    answer=yes$/    answer="yes"/' "${WORK_DIR}/lost/ci/boot-test.sh"
+output="$(run_check "${WORK_DIR}/lost" MUTATION_JOBS=2)"
+assert_status "an edit with no verdict stops the run" 2 "$?"
+assert_contains "the edit with no verdict is named" "${output}" "no verdict for 1 of 1 edits, the first ci/boot-test.sh:4 [delete]"
 
 # --- A script the change deleted has nothing to edit --------------------------
 new_fixture "${WORK_DIR}/deleted"
