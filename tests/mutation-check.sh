@@ -279,22 +279,20 @@ if ((${#checked_targets[@]} > 0)); then
         copies+=("${WORK_DIR}/copy-${w}")
     done
 
-    # The unedited tests, every changed script's, in every copy at once.
-    pids=()
-    for t in "${!checked_targets[@]}"; do
-        read -r -a target_tests <<<"${TESTS_FOR[${checked_targets[t]}]}"
+    # The unedited tests, one changed script at a time, in every copy at once:
+    # the same load per processor and per copy as the edits below.
+    for target in "${checked_targets[@]}"; do
+        read -r -a target_tests <<<"${TESTS_FOR[${target}]}"
+        pids=()
         for copy in "${copies[@]}"; do
-            { run_tests "${copy}" "${target_tests[@]}" || : >"${WORK_DIR}/baseline-failed-${t}"; } &
+            run_tests "${copy}" "${target_tests[@]}" &
             pids+=("$!")
         done
-    done
-    for pid in "${pids[@]}"; do
-        wait "${pid}" || true
-    done
-    for t in "${!checked_targets[@]}"; do
-        [[ -e "${WORK_DIR}/baseline-failed-${t}" ]] || continue
-        read -r -a target_tests <<<"${TESTS_FOR[${checked_targets[t]}]}"
-        die "the tests for ${checked_targets[t]} fail before any edit (${target_tests[*]}), run in ${JOBS} copies at once; fix them or the host first"
+        baseline_failed=0
+        for pid in "${pids[@]}"; do
+            wait "${pid}" || baseline_failed=1
+        done
+        ((baseline_failed == 0)) || die "the tests for ${target} fail before any edit (${target_tests[*]}), run in ${JOBS} copies at once; fix them or the host first"
     done
 
     pids=()

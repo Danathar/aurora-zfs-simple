@@ -245,6 +245,32 @@ assert_contains "the edits are still each caught" "${output}" "2 caught, 0 liste
 copies_seen="$(find "${WORK_DIR}/parallel-seen" -type f | wc -l)"
 check "each worker ran the tests in a copy of its own" "$((copies_seen == 3 ? 0 : 1))" "saw ${copies_seen} copies"
 
+# Two changed scripts: the first one's unedited tests finish before the second
+# one's start, so a copy never holds two test files at once.
+new_fixture "${WORK_DIR}/turns"
+printf '#!/usr/bin/env bash\necho state\n' >"${WORK_DIR}/turns/ci/write-badges.sh"
+for name in boot-test write-badges; do
+    cat >"${WORK_DIR}/turns/tests/test-${name}.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+mkdir -- "${root}/in-use" || exit 1
+trap 'rmdir -- "${root}/in-use"' EXIT
+sleep 1
+TEST
+done
+cat >>"${WORK_DIR}/turns/tests/test-boot-test.sh" <<'TEST'
+[[ "$(bash "${root}/ci/boot-test.sh" yes)" == yes ]] || exit 1
+TEST
+cat >>"${WORK_DIR}/turns/tests/test-write-badges.sh" <<'TEST'
+[[ "$(bash "${root}/ci/write-badges.sh")" == state ]] || exit 1
+TEST
+commit_fixture "${WORK_DIR}/turns"
+sed -i 's/^    answer=yes$/    answer="yes"/' "${WORK_DIR}/turns/ci/boot-test.sh"
+sed -i 's/^echo state$/echo "state"/' "${WORK_DIR}/turns/ci/write-badges.sh"
+output="$(run_check "${WORK_DIR}/turns" MUTATION_JOBS=1)"
+assert_status "each changed script's unedited tests run after the one before" 0 "$?"
+assert_contains "both scripts' edits are still caught" "${output}" "2 caught, 0 listed as equivalent, 0 survived"
+
 # The edit of line 7 makes its test slow, so it finishes after the edit of
 # line 8; the report still lists line 7 first.
 new_fixture "${WORK_DIR}/order"
