@@ -464,7 +464,7 @@ fi
 # Whether the session already stands in the checkout's top directory, which is
 # where a literal `cd` operand is resolved from (see `cd_operand_stays_inside`).
 session_at_root=0
-if [[ -z "${session_cwd}" ]] || [[ "$(cd -- "${session_cwd}" 2>/dev/null && pwd -P)" == "$(pwd -P)" ]]; then
+if [[ -z "${session_cwd}" ]] || [[ "$(cd -- "${session_cwd}" 2>/dev/null && pwd -P)" == "$(pwd -P)" ]]; then # a payload with no `cwd` runs from here
   session_at_root=1
 fi
 
@@ -1025,14 +1025,14 @@ name_is_literal() {
 # would resolve from the first one's directory.
 cd_operand_stays_inside() {
   local at="$1" operand="${raw_words[$1 + 1]:-}"
-  ((session_at_root)) || return 1
+  ((session_at_root)) || return 1 # the test below resolves the operand from the top
   [[ -z "${CDPATH:-}" && "${command_string}" != *CDPATH* ]] || return 1
-  [[ "${kinds[at + 1]:-}" == word && "${words[at + 1]:-}" == "${operand}" ]] || return 1
+  [[ "${kinds[at + 1]:-}" == word && "${words[at + 1]:-}" == "${operand}" ]] || return 1 # not a redirection target, no quote or backslash
   if ((at + 2 < ${#words[@]})); then
     [[ "${kinds[at + 2]}" == sep ]] || return 1
   fi
   [[ "${operand}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./+-]*$ ]] || return 1
-  [[ "${operand}" != . && "${operand}" != .. ]] || return 1
+  [[ "${operand}" != . && "${operand}" != .. ]] || return 1 # the top folder or its parent is no subfolder
   session_dir_in_checkout "${operand}"
 }
 
@@ -1100,7 +1100,7 @@ after_wrapper=0        # a wrapper ran: every remaining word may be the name
 command_names=()       # 1 at each index that names, or may name, a command
 name_assignments=()    # 1 at each assignment this scan skipped before a name
 moves_dir=()           # 1 at each name that moves the shell's working directory
-cd_stays_inside=()     # 1 at each such `cd` that provably lands in a plain checkout subfolder
+cd_stays_inside=()     # 1 at each such `cd` that provably lands in a plain checkout subfolder; set here, never from the environment
 cd_names_seen=0        # command names read so far, for the first-command test below
 xargs_names=()         # 1 at each `xargs` in a position a command's name may take
 argv0_words=()         # 1 at each exec/env option that sets the zeroth argument
@@ -3421,9 +3421,9 @@ unlisted_program_refusal() {
     for ((pos = 0; pos < first; pos++)); do
       ((${moves_dir[pos]:-0})) || continue
       if ((${cd_stays_inside[pos]:-0})); then
-        moved="cd ${raw_words[pos + 1]} && "
+        moved="cd ${raw_words[pos + 1]} && " # a later move still replaces it with `cd /`
       else
-        moved='cd / && '
+        moved='cd / && ' # the worst case: outside any repository
         break
       fi
     done
