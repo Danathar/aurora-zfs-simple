@@ -399,6 +399,42 @@ assert_status "a run: block edit bash cannot parse is not a verdict: exit 0" 0 "
 assert_contains "deleting the run: block's closing line is counted as not valid bash" "${output}" \
     "0 caught, 0 listed as equivalent, 0 survived, 1 not valid bash"
 
+# A weak test: it only checks that a signed body passes. Deleting a line of the
+# jq program would break jq, not bash, and so look caught whatever the test
+# asserts.
+new_workflow_fixture "${WORK_DIR}/wf-jq"
+cat >"${WORK_DIR}/wf-jq/.github/workflows/agent-signature.yml" <<'YAML'
+jobs:
+  signature:
+    steps:
+      - run: |
+          found="$(jq -nr '
+            env.BODY
+            | split("\n")
+            | map(select(. == "sig"))
+            | first // empty')"
+          [[ -n "${found}" ]]
+YAML
+cat >"${WORK_DIR}/wf-jq/tests/test-agent-signature.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+step="$(sed -n '/run: |/,$p' "${root}/.github/workflows/agent-signature.yml" | sed '1d; s/^          //')"
+BODY=$'sig\nother' bash -c "${step}"
+TEST
+commit_fixture "${WORK_DIR}/wf-jq"
+sed -i 's/^            | split("\\n")$/            | split("\\n") /' "${WORK_DIR}/wf-jq/.github/workflows/agent-signature.yml"
+output="$(run_check "${WORK_DIR}/wf-jq")"
+assert_status "a changed line inside a single-quoted program: exit 0" 0 "$?"
+assert_contains "it is not deleted, so a broken program is not counted as caught" "${output}" \
+    "0 caught, 0 listed as equivalent, 0 survived, 0 not valid bash"
+
+sed -i 's/^            | map(select(. == "sig"))$/            | map(select(. == "sig")) /' \
+    "${WORK_DIR}/wf-jq/.github/workflows/agent-signature.yml"
+output="$(run_check "${WORK_DIR}/wf-jq")"
+assert_status "an operator edit inside the program still runs, and the weak test misses it" 1 "$?"
+assert_contains "only the operator edit is made there" "${output}" \
+    "0 caught, 0 listed as equivalent, 1 survived, 0 not valid bash"
+
 # --- The table names real files, and the gate hook is a target ---------------
 # The fixture above cannot see the real table, so read it from the script: every
 # test file a row names must exist here, and the hook must have a row rather

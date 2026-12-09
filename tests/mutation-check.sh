@@ -51,6 +51,12 @@ set -euo pipefail
 # its `run:` block, taken out of the YAML, fails `bash -n`. A workflow with no
 # row is not a target: most workflows have no test that runs their steps.
 #
+# A line inside a multi-line single-quoted program in a `run:` block (jq, for
+# the two workflows with rows) is not deleted: `:` there is a syntax error in
+# that program, which `bash -n` cannot see, so any test running the step would
+# "catch" it. The operators above still apply to such a line, but most jq logic
+# has none of them, so it is mostly unchecked here.
+#
 # EXCLUDED_TARGETS are the scripts the shell suite cannot reach at all: they do
 # their work at the top level inside an image build (tests/test-coverage.sh
 # records each as UNCOVERED, with the reason). No test could catch an edit to
@@ -206,6 +212,19 @@ run_block_valid() {
              }' - "${file}" | "${BASH}" -n 2>/dev/null
 }
 
+# run_line_literal <workflow> <line>: 0 when bash takes that line of a run:
+# block as literal text, as it does inside a single-quoted string (or a
+# here-document). Found by asking bash: a command substitution that cannot
+# parse is put in the line's place, and the block still parses only there.
+run_line_literal() {
+    local file="$1" line="$2" probe="${WORK_DIR}/probe"
+    local -a content
+    mapfile -t content <"${file}"
+    content[line - 1]="${content[line - 1]%%[![:space:]]*}\$(| |)"
+    printf '%s\n' "${content[@]}" >"${probe}"
+    run_block_valid "${probe}" "${line}"
+}
+
 # Lines whose removal only breaks the syntax, or that do nothing to remove.
 STRUCTURE_ONLY_RE='^(fi|then|else|do|done|esac|;;|[{}()]|EOF)$'
 OPENS_BLOCK_RE='^(if|elif|while|until|for|case|select)[[:space:]]'
@@ -274,7 +293,8 @@ for target in "${targets[@]}"; do
             to="${operator#*$'\t'}"
             [[ "${text}" == *"${from}"* ]] && edits+=("$(trim "${from}")"$'\t'"${text/"${from}"/"${to}"}")
         done
-        if ! not_deletable "${trimmed}"; then
+        if ! not_deletable "${trimmed}" &&
+            ! { is_workflow "${target}" && run_line_literal "${target}" "${line_number}"; }; then
             edits+=($'delete\t'"${text%%[![:space:]]*}:")
         fi
 
