@@ -313,6 +313,92 @@ output="$(run_check "${WORK_DIR}/excluded")"
 assert_status "a change to an image-build-only script runs no edits" 0 "$?"
 assert_contains "its changed line is not edited" "${output}" "0 caught, 0 listed as equivalent, 0 survived"
 
+# --- Workflow run: blocks a test executes are edited too (#527) --------------
+# The fixture's workflow has a TESTS_FOR row (agent-signature.yml), and its
+# test pulls the run: block out of the YAML and runs it, as the real
+# tests/test-agent-signature.sh does.
+new_workflow_fixture() {
+    local dir="$1"
+    new_fixture "${dir}"
+    mkdir -p "${dir}/.github/workflows"
+    cat >"${dir}/.github/workflows/agent-signature.yml" <<'YAML'
+name: Signature
+on: pull_request
+jobs:
+  signature:
+    runs-on: ubuntu-latest
+    env:
+      MODE: strict
+    steps:
+      - name: Check
+        run: |
+          if [[ "${BODY:-}" == *sig* ]]; then
+            echo signed
+          else
+            echo unsigned
+          fi
+YAML
+    cat >"${dir}/.github/workflows/other.yml" <<'YAML'
+name: Other
+on: push
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo other
+YAML
+    cat >"${dir}/tests/test-agent-signature.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+step="$(sed -n '/run: |/,$p' "${root}/.github/workflows/agent-signature.yml" | sed '1d; s/^          //')"
+[[ "$(BODY=sig bash -c "${step}")" == signed ]] || exit 1
+[[ "$(BODY=none bash -c "${step}")" == unsigned ]] || exit 1
+TEST
+    commit_fixture "${dir}"
+}
+
+new_workflow_fixture "${WORK_DIR}/wf-caught"
+sed -i 's/^            echo signed$/            echo "signed"/' "${WORK_DIR}/wf-caught/.github/workflows/agent-signature.yml"
+output="$(run_check "${WORK_DIR}/wf-caught")"
+assert_status "a changed run: line the workflow's test notices: exit 0" 0 "$?"
+assert_contains "the changed run: line is edited and the edit caught" "${output}" "1 caught, 0 listed as equivalent, 0 survived"
+
+new_workflow_fixture "${WORK_DIR}/wf-survives"
+sed -i 's/^            echo signed$/            echo signed\n            echo "checked" >\&2/' \
+    "${WORK_DIR}/wf-survives/.github/workflows/agent-signature.yml"
+output="$(run_check "${WORK_DIR}/wf-survives")"
+assert_status "a run: line no test notices fails the run" 1 "$?"
+assert_contains "the workflow survivor is named with its line and the edit" "${output}" \
+    "SURVIVED .github/workflows/agent-signature.yml:13 [delete] :"
+assert_contains "the workflow survivor's ledger line is printed" "${output}" \
+    '.github/workflows/agent-signature.yml<TAB>delete<TAB>echo "checked" >&2'
+
+new_workflow_fixture "${WORK_DIR}/wf-yaml"
+sed -i 's/^      MODE: strict$/      MODE: lax/' "${WORK_DIR}/wf-yaml/.github/workflows/agent-signature.yml"
+sed -i 's/^          echo other$/          echo "other" \&\& exit 0/' "${WORK_DIR}/wf-yaml/.github/workflows/other.yml"
+output="$(run_check "${WORK_DIR}/wf-yaml")"
+assert_status "YAML outside run: blocks, and a workflow with no row, are not targets" 0 "$?"
+assert_contains "neither change is edited" "${output}" "0 caught, 0 listed as equivalent, 0 survived"
+
+new_workflow_fixture "${WORK_DIR}/wf-invalid"
+cat >"${WORK_DIR}/wf-invalid/.github/workflows/agent-signature.yml" <<'YAML'
+jobs:
+  signature:
+    steps:
+      - run: |
+          {
+            echo "${BODY:-none}"
+          } | cat
+YAML
+printf '#!/usr/bin/env bash\nexit 0\n' >"${WORK_DIR}/wf-invalid/tests/test-agent-signature.sh"
+commit_fixture "${WORK_DIR}/wf-invalid"
+sed -i 's/^          } | cat$/          } | cat -/' "${WORK_DIR}/wf-invalid/.github/workflows/agent-signature.yml"
+output="$(run_check "${WORK_DIR}/wf-invalid")"
+assert_status "a run: block edit bash cannot parse is not a verdict: exit 0" 0 "$?"
+assert_contains "deleting the run: block's closing line is counted as not valid bash" "${output}" \
+    "0 caught, 0 listed as equivalent, 0 survived, 1 not valid bash"
+
 # --- The table names real files, and the gate hook is a target ---------------
 # The fixture above cannot see the real table, so read it from the script: every
 # test file a row names must exist here, and the hook must have a row rather

@@ -44,6 +44,13 @@ set -euo pipefail
 # test that cannot share the machine with itself (a fixed scratch path, or a
 # time limit it only meets alone) before it turns every edit into a catch.
 #
+# A workflow file is a target too when TESTS_FOR has a row for it: its tests
+# pull a step's `run:` body out of the workflow and execute it, so logic there
+# is code like any script's. Only changed lines inside a `run:` block are
+# edited; the YAML around them is not. An edit counts as not valid bash when
+# its `run:` block, taken out of the YAML, fails `bash -n`. A workflow with no
+# row is not a target: most workflows have no test that runs their steps.
+#
 # EXCLUDED_TARGETS are the scripts the shell suite cannot reach at all: they do
 # their work at the top level inside an image build (tests/test-coverage.sh
 # records each as UNCOVERED, with the reason). No test could catch an edit to
@@ -72,6 +79,8 @@ declare -A TESTS_FOR=(
     ["build_files/post-check.sh"]="tests/test-post-check.sh tests/test-post-check-checks.sh"
     ["ci/boot-test.sh"]="tests/test-boot-test.sh"
     ["ci/write-badges.sh"]="tests/test-write-badges.sh"
+    [".github/workflows/agent-audit.yml"]="tests/test-agent-audit.sh"
+    [".github/workflows/agent-signature.yml"]="tests/test-agent-signature.sh"
 )
 
 # from<TAB>to: the first occurrence of `from` on the line becomes `to`. Each
@@ -116,6 +125,11 @@ LEDGER="${REPO_ROOT}/tests/mutation-survivors.txt"
 git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null || die "base revision '${BASE_REF}' does not exist"
 mapfile -t targets < <(git ls-files '*.sh' | grep -v '^tests/' | sort) || die "cannot list the tracked scripts"
 ((${#targets[@]} > 0)) || die "git ls-files found no shipped shell scripts"
+mapfile -t workflows < <(git ls-files '.github/workflows/*.yml' '.github/workflows/*.yaml' | sort) ||
+    die "cannot list the tracked workflows"
+for workflow in "${workflows[@]}"; do
+    [[ -n "${TESTS_FOR[${workflow}]+set}" ]] && targets+=("${workflow}")
+done
 
 # Ledger entries: file<TAB>from<TAB>original line, trimmed. Keyed by text rather
 # than line number so an unrelated edit above a listed line does not unlist it.
@@ -150,6 +164,46 @@ changed_lines() {
                 printf '%s\n' "${n}"
             done
         done
+}
+
+is_workflow() { [[ "$1" == .github/workflows/* ]]; }
+
+# RUN_BLOCKS_AWK reads a workflow and, for each line inside a `run: |` or
+# `run: >` block scalar, prints "<line number> <number of the block's first
+# line>". A block holds every line after its `run:` key that is blank or
+# indented deeper than the key, which is YAML's own rule for where it ends.
+# shellcheck disable=SC2016  # awk program, not shell
+RUN_BLOCKS_AWK='
+{
+    match($0, /^ */)
+    indent = RLENGTH
+    if (inside) {
+        if ($0 ~ /^[ \t]*$/ || indent > key_column) { print NR, first; next }
+        inside = 0
+    }
+    if ($0 ~ /^ *(- +)?run: *[|>][-+0-9]* *(#.*)?$/) {
+        inside = 1
+        key_column = index($0, "run:") - 1
+        first = NR + 1
+    }
+}'
+
+# run_lines <workflow>: the line numbers inside its run: blocks.
+run_lines() { awk "${RUN_BLOCKS_AWK}" "$1" | cut -d' ' -f1; }
+
+# run_block_valid <workflow> <line>: 0 when the run: block holding that line,
+# taken out of the YAML the way the runner does (the first non-blank line's
+# indentation removed from every line), is valid bash.
+run_block_valid() {
+    local file="$1" line="$2" first
+    first="$(awk "${RUN_BLOCKS_AWK}" "${file}" | awk -v n="${line}" '$1 == n { print $2 }')"
+    [[ -n "${first}" ]] || return 1
+    awk "${RUN_BLOCKS_AWK}" "${file}" | awk -v f="${first}" '$2 == f { print $1 }' |
+        awk 'NR == FNR { keep[$1] = 1; next }
+             FNR in keep {
+                 if (cut == "" && $0 !~ /^[ \t]*$/) { match($0, /^ */); cut = RLENGTH }
+                 print (cut == "" ? "" : substr($0, cut + 1))
+             }' - "${file}" | "${BASH}" -n 2>/dev/null
 }
 
 # Lines whose removal only breaks the syntax, or that do nothing to remove.
@@ -195,6 +249,10 @@ for target in "${targets[@]}"; do
     # staged; it has no lines to edit.
     [[ -f "${target}" ]] || continue
     mapfile -t lines < <(changed_lines "${target}")
+    if is_workflow "${target}"; then
+        mapfile -t lines < <(grep -Fxf <(run_lines "${target}") <(printf '%s\n' "${lines[@]}") || true)
+        [[ -n "${lines[0]-}" ]] || lines=()
+    fi
     ((${#lines[@]} > 0)) || continue
 
     [[ -n "${TESTS_FOR[${target}]+set}" ]] || die "${target} changed, but TESTS_FOR in $0 has no row for it"
@@ -247,7 +305,9 @@ worker() {
             mutant[edit_line[i] - 1]="${edit_mutated[i]}"
             printf '%s\n' "${mutant[@]}" >"${copy}/${target}"
             read -r -a tests <<<"${TESTS_FOR[${target}]}"
-            if ! "${BASH}" -n "${copy}/${target}" 2>/dev/null; then
+            if is_workflow "${target}" && ! run_block_valid "${copy}/${target}" "${edit_line[i]}"; then
+                verdict=invalid
+            elif ! is_workflow "${target}" && ! "${BASH}" -n "${copy}/${target}" 2>/dev/null; then
                 verdict=invalid
             elif run_tests "${copy}" "${tests[@]}"; then
                 verdict=passed
