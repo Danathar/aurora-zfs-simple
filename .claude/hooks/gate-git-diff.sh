@@ -2698,7 +2698,10 @@ check_arithmetic_word() {
     fi
     [[ "${flag}" == 1 ]] && text+="${ch}"
   done
-  names_arithmetic_env "${text}" && refuse "${SETTINGS_ENV_MSG}"
+  # bash removes quotes inside the expression, so `HO""ME` and `HO$""ME` name
+  # HOME. The `$` of a `$"` goes first, while its quote is still there.
+  text="${text//\$\"/}"
+  names_arithmetic_env "${text//[\'\"]/}" && refuse "${SETTINGS_ENV_MSG}"
   return 0
 }
 check_arithmetic_names

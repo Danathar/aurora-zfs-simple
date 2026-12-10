@@ -3334,6 +3334,15 @@ corpus_row refuse "1 env: the settings environment is taken away" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "1 env: the settings environment is taken away" \
     'echo '\''$'\''$[HOME=7]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': $[HO""ME=7]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'x=abc; : ${x:HO""ME=7}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': $[HO$""ME=7]; git log -p'
 corpus_row allow "1 env: the settings environment is left alone" \
     'exec {fd}>/dev/null; git log -1'
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
