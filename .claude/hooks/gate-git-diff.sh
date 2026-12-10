@@ -2356,6 +2356,15 @@ check_settings_env_segment() {
   # Read only in the branch for another wrapper, after its name has set it.
   local prev_opt=0
   ((n)) || return 0
+  # A value later given to a `-i` name is arithmetic, and one given to a `-n`
+  # name can be the variable the next assignment sets (`local -i n; n=HOME=7`,
+  # `local -n r; r=HOME; r=7`).
+  for word in "${seg[@]}"; do
+    [[ "${word}" =~ ^([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?=(.*)$ ]] || continue
+    value="${BASH_REMATCH[3]}"
+    [[ "${typed_names}" == *" ${BASH_REMATCH[1]} "* ]] &&
+      names_arithmetic_env "${value}" && refuse "${SETTINGS_ENV_MSG}"
+  done
   # The words that can open a command and come before its name. A `(` is a
   # separator, never a word here, and `}`, `fi` and `done` only close a
   # command: bash allows no word after them in the same one.
@@ -2518,6 +2527,7 @@ check_settings_env_segment() {
       [[ "${word}" == [-+]* ]] && continue
       if ((integer || nameref)); then
         names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
+        typed_names+="${word%%[+=[]*} "
       fi
       # `declare PATH=planted:$PATH` and `readonly PATH=x` assign HOME or PATH,
       # which are already exported, with no bare NAME=value word to find.
@@ -2594,7 +2604,8 @@ names_arithmetic_env() {
 # word and is read from the word.
 # shellcheck disable=SC2016 # the literal `$(` and `$((` are the text matched
 check_arithmetic_names() {
-  local ai depth in_test=0 arith_close=''
+  local ai depth in_test=0
+  local -a frames=() # the `$[` and `${` still open, see check_arithmetic_word
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2621,57 +2632,78 @@ check_arithmetic_names() {
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
-    # A space inside `$[ ]` or a substring's `${ }` splits it into several
-    # words here, though bash reads it as one: read each until the close.
-    if [[ -n "${arith_close}" ]]; then
-      names_arithmetic_env "${words[ai]}" && refuse "${SETTINGS_ENV_MSG}"
-      [[ "${words[ai]}" == *"${arith_close}"* ]] && arith_close=''
-    else
-      check_arithmetic_word "${words[ai]}"
-      # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1
-      # -eq 1 ]]` assigns HOME. A separator is never one of these words.
-      case "${words[ai]}" in
-      '[[') in_test=1 ;;
-      ']]') in_test=0 ;;
-      -eq | -ne | -lt | -le | -gt | -ge)
-        if ((in_test)); then
-          names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
-          names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
-        fi
-        ;;
-      *) ;;
-      esac
-    fi
+    check_arithmetic_word "${raw_words[ai]}"
+    # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1
+    # -eq 1 ]]` assigns HOME. Read as typed, because a quoted `"]]"` is a
+    # string and does not end the test. A separator is never one of these.
+    case "${raw_words[ai]}" in
+    '[[') in_test=1 ;;
+    ']]') in_test=0 ;;
+    -eq | -ne | -lt | -le | -gt | -ge)
+      if ((in_test)); then
+        names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+        names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
+      ;;
+    *) ;;
+    esac
   done
 }
 
-# The other places bash reads arithmetic inside one word, each of which can
+# The other places bash reads arithmetic inside a word, each of which can
 # assign a name it mentions: the legacy `$[ ]` spelling of `$(( ))` (`echo
 # $[HOME=7]`), and the offset and length of a substring expansion (`${x:HOME=1}`,
-# `${x:0:HOME=1}`). `${x:-word}`, `${x:=word}`, `${x:?word}` and `${x:+word}`
-# are the default-value forms, not a substring, and their word is not read.
-# A word that ends with the expression still open sets `arith_close` (a local
-# of check_arithmetic_names) to the character that closes it.
+# `${x:0:HOME=1}`, `${!y:HOME=1}`). `${x:-word}`, `${x:=word}`, `${x:?word}` and
+# `${x:+word}` are the default-value forms, not a substring.
+#
+# Takes the word as typed, so single-quoted or escaped text opens and closes
+# nothing. A space inside `$[ ]` or `${ }` splits it into several words here,
+# though bash reads it as one, so what is still open stays in `frames` (a local
+# of check_arithmetic_names) for the next word. Each frame is the character
+# that closes it, 1 if its text is arithmetic, and the quote it opened in: a
+# nested bracket or a quoted one does not close the outer expression.
 # shellcheck disable=SC2016 # the literal `$[` and `${` are the text matched
 check_arithmetic_word() {
-  local rest
-  if [[ "$1" == *'$['* ]]; then
-    rest="${1#*'$['}"
-    names_arithmetic_env "${rest}" && refuse "${SETTINGS_ENV_MSG}"
-    [[ "${rest}" == *']'* ]] || arith_close=']'
-  fi
-  rest="$1"
-  while [[ "${rest}" == *'${'* ]]; do
-    rest="${rest#*'${'}"
-    if [[ "${rest}" =~ ^([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?|[0-9]+|[@*]):([^-=?+].*)?$ ]]; then
-      names_arithmetic_env "${BASH_REMATCH[3]-}" && refuse "${SETTINGS_ENV_MSG}"
-      [[ "${BASH_REMATCH[3]-}" == *"}"* ]] || arith_close="}"
+  ((${#frames[@]})) || [[ "$1" == *'$'* ]] || return 0
+  local raw="$1" ch pair quote='' text='' top flag i
+  local substring='^(\$\{!?([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?|[0-9]+|[@*]):)([^-=?+]|$)'
+  for ((i = 0; i < ${#raw}; i++)); do
+    ch="${raw:i:1}"
+    pair="${raw:i:2}"
+    top=''
+    ((${#frames[@]})) && top="${frames[-1]}"
+    flag="${top:1:1}"
+    if [[ "${quote}" == "'" ]]; then
+      [[ "${ch}" == "'" ]] && quote=''
+    elif [[ "${ch}" == $'\\' ]]; then
+      ch="${raw: ++i:1}"
+    elif [[ "${ch}" == '"' ]]; then
+      if [[ -n "${quote}" ]]; then quote=''; else quote='"'; fi
+    elif [[ "${ch}" == "'" && -z "${quote}" ]]; then
+      quote="'"
+    elif [[ "${pair}" == '$[' ]]; then
+      frames+=("]1${quote}")
+      ((i++))
+    elif [[ "${pair}" == '${' ]]; then
+      if [[ "${raw:i}" =~ ${substring} ]]; then
+        frames+=("}1${quote}")
+        ((i += ${#BASH_REMATCH[1]} - 1)) # the name is not arithmetic
+      else
+        frames+=("}${flag:-0}${quote}")
+      fi
+    elif [[ "${ch}" == '[' && "${top}" == ']'* ]]; then
+      frames+=("]1${quote}")
+    elif [[ "${ch}" == "${top:0:1}" && "${quote}" == "${top:2}" ]]; then
+      unset 'frames[-1]'
     fi
+    [[ "${flag}" == 1 ]] && text+="${ch}"
   done
+  names_arithmetic_env "${text}" && refuse "${SETTINGS_ENV_MSG}"
   return 0
 }
 check_arithmetic_names
 
+typed_names=' ' # names a `local -i` or `-n` has declared so far
 segment_words=()
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
