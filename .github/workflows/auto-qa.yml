@@ -28,7 +28,7 @@ name: Auto-QA tuning
 # Those two forms need different samples, which is easy to get wrong. Duration
 # comes from *successful* runs, because a run that failed for an unrelated
 # reason says nothing about how long the work takes. But a job killed at its cap
-# is a failure, and its run is not a success -- so sampling successes alone left
+# ends cancelled, and its run is not a success -- so sampling successes alone left
 # this workflow blindest exactly when it mattered: once every current run dies
 # at the cap, the only samples left are older and faster, and it reported "ok"
 # while the build was broken. The second query exists for that case.
@@ -100,7 +100,7 @@ jobs:
 
             # Has the work already outgrown the cap? That evidence lives only in
             # runs the first query excludes: a job killed at `timeout-minutes` is
-            # a *failure*, and its run is not `success`. Sampling successes alone
+            # *cancelled*, and its run is not `success`. Sampling successes alone
             # made this workflow blindest at the moment it matters -- once every
             # current run dies at the cap, the only samples left are the older,
             # faster ones, and it reports "ok" or "no successful runs sampled"
@@ -129,14 +129,17 @@ jobs:
             done
 
             for id in ${completed_ids}; do
-              # A failed job that ran to within 2% of its cap was killed by it.
-              # The API exposes no "timed out" conclusion, so duration is the
-              # signal; an ordinary test failure returns long before the cap and
-              # does not match.
+              # A job stopped at `timeout-minutes` ends `cancelled`, so that
+              # conclusion counts as well as `failure`. The API exposes no
+              # "timed out" conclusion, so duration is the signal: an ordinary
+              # test failure or superseded run ends well before the cap. A job
+              # cancelled before a runner took it (runner_name empty or null)
+              # did no work, however long it waited.
               f=$(gh api "repos/${REPO}/actions/runs/${id}/jobs" 2>/dev/null \
                 | jq -r --arg job "${job}" '
                     .jobs[]?
-                    | select(.name == $job and .conclusion == "failure")
+                    | select(.name == $job and (.conclusion == "failure"
+                        or (.conclusion == "cancelled" and (.runner_name // "") != "")))
                     | select(.started_at != null and .completed_at != null)
                     | (.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)
                   ' || true)

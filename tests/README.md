@@ -637,7 +637,7 @@ the workflow's own.
 The property that most needs a test is the one the workflow's header records as
 having already gone wrong once. Duration is sampled from *successful* runs,
 because a run that failed for an unrelated reason says nothing about how long
-the work takes — but a job killed at `timeout-minutes` is a *failure*, so
+the work takes, but a job killed at `timeout-minutes` ends *cancelled*, so
 sampling successes alone left this workflow blindest at the moment it mattered:
 once every current run dies at the cap, the only samples left are older and
 faster, and it reported "ok" while the build was broken on a schedule. The
@@ -649,7 +649,7 @@ all, since the API exposes no timed-out conclusion: a job killed at 10m reports
 a hair under 600s and an ordinary test failure returns long before it. Cases sit
 on both sides of that margin, and on both sides of the at-risk ratio, including
 exactly at it. A slow *success* at the same duration is checked too — without
-the `conclusion == "failure"` filter, every job approaching its cap would be
+the conclusion filter, every job approaching its cap would be
 reported as one that had already been killed.
 
 The remaining cases cover what the report is for: only **at risk** exits
