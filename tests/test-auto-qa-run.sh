@@ -16,7 +16,7 @@
 #   1. It asks two different questions of two different samples, and the
 #      workflow's own header records why: duration comes from *successful* runs,
 #      because a run that failed for an unrelated reason says nothing about how
-#      long the work takes — but a job killed at its cap is a *failure*, so
+#      long the work takes, but a job killed at its cap ends *cancelled*, so
 #      sampling successes alone made this workflow blindest exactly when it
 #      mattered. Once every current run dies at the cap the only successes left
 #      are older and faster, and it reported "ok" while the build was broken.
@@ -29,7 +29,7 @@
 #      conclusion, so duration is the only signal; a job killed at 10m reports a
 #      hair under 600s, and an ordinary test failure returns long before it.
 #      Widen that margin to the timeout itself and the detection never fires;
-#      drop the `conclusion == "failure"` filter and every slow success is
+#      drop the conclusion filter and every slow success is
 #      reported as a run that was killed.
 #
 #   3. Only **at risk** exits non-zero. "Loose" is written to the summary and
@@ -249,7 +249,8 @@ runs_fixture() {
 
 # jobs_fixture <case dir> <run id> [<job name>|<conclusion>|<seconds>]... —
 # the jobs of one run. A seconds value of `null` writes null timestamps, which
-# is the case the body's `select(.started_at != null ...)` exists for.
+# is the case the body's `select(.started_at != null ...)` exists for. Every job
+# names a runner, as one that started does.
 jobs_fixture() {
     local dir=$1 id=$2
     shift 2
@@ -259,7 +260,8 @@ jobs_fixture() {
         IFS='|' read -r name conclusion seconds <<<"${entry}"
         if [[ "${seconds}" == "null" ]]; then
             jobs="$(jq --arg n "${name}" --arg c "${conclusion}" \
-                '. + [{name: $n, conclusion: $c, started_at: null, completed_at: null}]' \
+                '. + [{name: $n, conclusion: $c, runner_name: "GitHub Actions 1",
+                       started_at: null, completed_at: null}]' \
                 <<<"${jobs}")"
             continue
         fi
@@ -267,7 +269,8 @@ jobs_fixture() {
         completed="$(date -u -d "@$((BASE_EPOCH + seconds))" +%Y-%m-%dT%H:%M:%SZ)"
         jobs="$(jq --arg n "${name}" --arg c "${conclusion}" \
             --arg s "${started}" --arg e "${completed}" \
-            '. + [{name: $n, conclusion: $c, started_at: $s, completed_at: $e}]' \
+            '. + [{name: $n, conclusion: $c, runner_name: "GitHub Actions 1",
+                   started_at: $s, completed_at: $e}]' \
             <<<"${jobs}")"
     done
 
@@ -522,6 +525,39 @@ assert_contains "and is reported as the cap, not as an ordinary failure" \
     "$(row_for "${margin_dir}" "build.yml" "Build and push image")" \
     "a run has already been killed at the cap"
 
+# GitHub ends a job stopped at `timeout-minutes` as `cancelled`, not `failure`.
+stopped_dir="$(new_case cancelled-at-cap)"
+stopped_config="${stopped_dir}/tuning.json"
+write_config "${stopped_config}" 3 0.75 0.2 'build.yml|Shell tests|10'
+runs_fixture "${stopped_dir}" "build.yml" "success"
+runs_fixture "${stopped_dir}" "build.yml" "completed" 63
+jobs_fixture "${stopped_dir}" 63 'Shell tests|cancelled|616'
+run_step "${stopped_dir}" "${stopped_config}"
+
+assert_eq "a job GitHub cancelled at its cap fails the workflow" \
+    "1" "$(status_of "${stopped_dir}")"
+assert_contains "and is reported as the cap" \
+    "$(row_for "${stopped_dir}" "build.yml" "Shell tests")" \
+    "a run has already been killed at the cap"
+
+# A job cancelled before any runner took it did no work, however long it
+# waited. The API reports its runner_name as an empty string or as null.
+for runner in '""' 'null'; do
+    queued_dir="$(new_case cancelled-in-queue)"
+    queued_config="${queued_dir}/tuning.json"
+    write_config "${queued_config}" 3 0.75 0.2 'build.yml|Shell tests|10'
+    runs_fixture "${queued_dir}" "build.yml" "success"
+    runs_fixture "${queued_dir}" "build.yml" "completed" 64
+    jobs_fixture "${queued_dir}" 64 'Shell tests|cancelled|616'
+    jq --argjson r "${runner}" '.jobs[].runner_name = $r' \
+        "${queued_dir}/api/jobs-64.json" >"${queued_dir}/queued.json"
+    mv "${queued_dir}/queued.json" "${queued_dir}/api/jobs-64.json"
+    run_step "${queued_dir}" "${queued_config}"
+
+    assert_eq "a cancelled job with runner_name ${runner} was not killed at its cap" \
+        "0" "$(status_of "${queued_dir}")"
+done
+
 # An ordinary test failure returns long before the cap and says nothing about
 # duration. Reporting it as a timeout would be a false alarm on every red run.
 short_dir="$(new_case short-failure)"
@@ -578,7 +614,7 @@ jobs_fixture "${select_dir}" 91 \
     'Build and push image|success|5000' \
     'Shell tests|success|null' \
     'Shell tests|success|240' \
-    'Shell tests|cancelled|4000'
+    'Shell tests|cancelled|500'
 run_step "${select_dir}" "${select_config}"
 
 assert_eq "sampling one job ignores the other jobs of the same run" \
