@@ -627,6 +627,21 @@ hash_is_text() {
   [[ "${before}" == *"${open}"* && "${before##*"${open}"}" != *'}'* ]]
 }
 
+# Whether a word of an arithmetic expression names a variable the settings
+# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
+# name. A name that is only read is refused too, which only over-refuses.
+names_arithmetic_env() {
+  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
+}
+
+# Whether `NAME[subscript]`, handed to a builtin as a name, mentions a guarded
+# variable in the subscript. Bash evaluates it as arithmetic, so `read
+# 'a[HOME=7]'` assigns HOME.
+names_subscript_env() {
+  [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*\[(.*)\]$ ]] &&
+    names_arithmetic_env "${BASH_REMATCH[1]//[\'\"]/}"
+}
+
 push_word() {
   raw_words+=("${raw_word}")
   words+=("${raw_word//[\'\"\\]/}")
@@ -842,8 +857,12 @@ for ((i = 0; i < ${#command_string}; i++)); do
     # `: {PATH}<<<x` sets an exported variable git reads (HOME=10: git reads
     # 10/.gitconfig) with no NAME=value word for the settings pass to see.
     # Refused for the names that pass guards; any other name is a descriptor.
+    # `{name[subscript]}>` is the same form, and the subscript is arithmetic:
+    # `: {a[PATH=7]}>f` assigns PATH, and `{GIT_CONFIG_COUNT[0]}>f` makes the
+    # variable an array, which is no longer exported.
     if ((!redirect_pending)) &&
-      [[ "${raw_word}" =~ ^\{(GIT_CONFIG[A-Za-z0-9_]*|HOME|PATH|XDG_CONFIG_HOME)\}$ ]]; then
+      [[ "${raw_word}" =~ ^\{([A-Za-z_][A-Za-z0-9_]*(\[.*\])?)\}$ ]] &&
+      names_arithmetic_env "${BASH_REMATCH[1]//[\'\"]/}"; then
       refuse "${SETTINGS_ENV_MSG}"
     fi
     if ((!redirect_pending)) && [[ "${raw_word}" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; then
@@ -2340,7 +2359,8 @@ names_settings_env() {
 # PATH, which are already exported (see the statement rule below). A
 # subscript (`PATH[0]`, `PATH[00]`) assigns the variable itself.
 assigns_settings_env() {
-  names_settings_env "$1" || [[ "$1" =~ ^(HOME|PATH)(\[[^]]*\])?$ ]]
+  names_settings_env "$1" || [[ "$1" =~ ^(HOME|PATH)(\[[^]]*\])?$ ]] ||
+    names_subscript_env "$1"
 }
 
 # One simple command, as the quote-removed words between two separators:
@@ -2506,6 +2526,15 @@ check_settings_env_segment() {
     for word in "${rest[@]}"; do
       [[ "${word}" == -* ]] && continue
       names_settings_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      names_subscript_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+    done
+    ;;
+  test | '[')
+    # `-v 'a[HOME=7]'` evaluates the subscript. `[[ -v` is read with the
+    # other `[[ ]]` tests, in check_arithmetic_names.
+    for ((j = 1; j < ${#rest[@]}; j++)); do
+      [[ "${rest[j - 1]}" == -v ]] && names_subscript_env "${rest[j]}" &&
+        refuse "${SETTINGS_ENV_MSG}"
     done
     ;;
   export | declare | typeset | local | readonly)
@@ -2525,6 +2554,9 @@ check_settings_env_segment() {
     done
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
+      # A quoted `'a[HOME=7]=x'` is still an assignment to these builtins.
+      [[ "${word}" =~ ^[A-Za-z_][A-Za-z0-9_]*\[(.*)\]\+?= ]] &&
+        names_arithmetic_env "${BASH_REMATCH[1]}" && refuse "${SETTINGS_ENV_MSG}"
       if ((integer || nameref)); then
         names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
         typed_names+="${word%%[+=[]*} "
@@ -2587,11 +2619,41 @@ check_settings_env_segment() {
   return 0
 }
 
-# Whether a word of an arithmetic expression names a variable the settings
-# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
-# name. A name that is only read is refused too, which only over-refuses.
-names_arithmetic_env() {
-  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
+# The subscript of an assignment is arithmetic: `a[HOME=7]=x`, and `[HOME=7]=x`
+# inside `a=( )`, assign HOME. Takes the index of the next word. Bash keeps
+# spaces and parens inside the brackets, which split the text into several
+# words here, so the brackets still open stay in `opens` and their text in
+# `subtext` (both locals of check_arithmetic_names). Each entry is where a
+# subscript that starts a word begins in `subtext`, or -1 for a nested bracket.
+# Only a `=` or `+=` after the closing bracket makes it an assignment: `[ -n
+# "$HOME" ]` is a test. A `;` or a newline drops what is open. Each word is
+# walked once, so many unclosed brackets do not slow the hook down.
+check_subscript_assignment() {
+  local raw="${raw_words[$1]:-${words[$1]}}" j ch from start=-1
+  if [[ "${kinds[$1]}" == sep && "${words[$1]}" == ';' ]]; then
+    opens=()
+    return 0
+  fi
+  [[ "${raw_words[$1]}" =~ ^([A-Za-z_][A-Za-z0-9_]*)?\[ ]] && start=$((${#BASH_REMATCH[0]} - 1))
+  ((start >= 0 || ${#opens[@]})) || return 0
+  for ((j = 0; j < ${#raw}; j++)); do
+    ch="${raw:j:1}"
+    if [[ "${ch}" == '[' ]] && ((j == start || ${#opens[@]})); then
+      from=-1
+      ((j == start)) && from=${#subtext}
+      opens+=("${from}")
+    elif [[ "${ch}" == ']' ]] && ((${#opens[@]})); then
+      from="${opens[-1]}"
+      unset 'opens[-1]'
+      if ((from >= 0)) && [[ "${raw:j+1}" =~ ^\+?= ]]; then
+        from="${subtext:from}"
+        names_arithmetic_env "${from//[\'\"]/}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
+    fi
+    ((${#opens[@]})) && subtext+="${ch}"
+  done
+  ((${#opens[@]})) && subtext+=' '
+  return 0
 }
 
 # `(( PATH = 1 ))` and `$(( HOME = 1 ))` assign the name with no NAME=value
@@ -2606,6 +2668,8 @@ names_arithmetic_env() {
 check_arithmetic_names() {
   local ai depth in_test=0
   local -a frames=() # the `$[` and `${` still open, see check_arithmetic_word
+  local -a opens=() # the subscript brackets still open, and their text,
+  local subtext=''  # see check_subscript_assignment
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2633,12 +2697,16 @@ check_arithmetic_names() {
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
     check_arithmetic_word "${raw_words[ai]}"
+    check_subscript_assignment "${ai}"
     # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1
     # -eq 1 ]]` assigns HOME. Read as typed, because a quoted `"]]"` is a
     # string and does not end the test. A separator is never one of these.
     case "${raw_words[ai]}" in
     '[[') in_test=1 ;;
     ']]') in_test=0 ;;
+    -v)
+      ((in_test)) && names_subscript_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      ;;
     -eq | -ne | -lt | -le | -gt | -ge)
       if ((in_test)); then
         names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
@@ -2653,7 +2721,8 @@ check_arithmetic_names() {
 # The other places bash reads arithmetic inside a word, each of which can
 # assign a name it mentions: the legacy `$[ ]` spelling of `$(( ))` (`echo
 # $[HOME=7]`), and the offset and length of a substring expansion (`${x:HOME=1}`,
-# `${x:0:HOME=1}`, `${!y:HOME=1}`). `${x:-word}`, `${x:=word}`, `${x:?word}` and
+# `${x:0:HOME=1}`, `${!y:HOME=1}`), and an array subscript (`${a[HOME=1]}`).
+# `${x:-word}`, `${x:=word}`, `${x:?word}` and
 # `${x:+word}` are the default-value forms, not a substring.
 #
 # Takes the word as typed, so single-quoted or escaped text opens and closes
@@ -2666,7 +2735,9 @@ check_arithmetic_names() {
 check_arithmetic_word() {
   ((${#frames[@]})) || [[ "$1" == *'$'* ]] || return 0
   local raw="$1" ch pair quote='' text='' top flag i
-  local substring='^(\$\{!?([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?|[0-9]+|[@*]):)([^-=?+]|$)'
+  local subscript='^\$(\{[#!]?[A-Za-z_][A-Za-z0-9_]*\[)'
+  local substring='^(\$\{!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*]):)([^-=?+]|$)'
+  local offset='^:([^-=?+]|$)'
   for ((i = 0; i < ${#raw}; i++)); do
     ch="${raw:i:1}"
     pair="${raw:i:2}"
@@ -2685,7 +2756,12 @@ check_arithmetic_word() {
       frames+=("]1${quote}")
       ((i++))
     elif [[ "${pair}" == '${' ]]; then
-      if [[ "${raw:i}" =~ ${substring} ]]; then
+      if [[ "${raw:i}" =~ ${subscript} ]]; then
+        frames+=("}${flag:-0}${quote}" "]1${quote}")
+        # Inside arithmetic already, the name is part of what is read.
+        [[ "${flag}" == 1 ]] && text+="${BASH_REMATCH[1]}"
+        ((i += ${#BASH_REMATCH[1]}))
+      elif [[ "${raw:i}" =~ ${substring} ]]; then
         frames+=("}1${quote}")
         ((i += ${#BASH_REMATCH[1]} - 1)) # the name is not arithmetic
       else
@@ -2695,6 +2771,11 @@ check_arithmetic_word() {
       frames+=("]1${quote}")
     elif [[ "${ch}" == "${top:0:1}" && "${quote}" == "${top:2}" ]]; then
       unset 'frames[-1]'
+      # An offset can follow a subscript (`${a[0]:HOME=1}`).
+      if [[ "${ch}" == ']' ]] && ((${#frames[@]})) &&
+        [[ "${frames[-1]}" == '}'* && "${raw:i+1}" =~ ${offset} ]]; then
+        frames[-1]="}1${frames[-1]:2}"
+      fi
     fi
     [[ "${flag}" == 1 ]] && text+="${ch}"
   done

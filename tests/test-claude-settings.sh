@@ -3343,6 +3343,108 @@ corpus_row refuse "1 env: the settings environment is taken away" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "1 env: the settings environment is taken away" \
     ': $[HO$""ME=7]; git log -p'
+# An array subscript is arithmetic too: in a `{name[...]}>` redirection, in an
+# assignment, in `${ }` and in a name a builtin is handed.
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {a[PATH=7]}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {a[HOME=7]}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {a[b[HOME=7]]}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {a["PATH=7"]}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {GIT_CONFIG_COUNT[0]}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {PATH[0]}<<<x; git log -1'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[HOME=7]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[ HOME = 7 ]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[(HOME=7)]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[b[0]+(HOME=7)]+=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'true && a[HOME=7]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=([HOME=7]=x); git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=(1 [ HOME = 7 ]=x); git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo [ && a[HOME=7]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[(HOME = 7)]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a[b[0]+HOME]=x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=([(HOME = 7)]=x); git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=([b[0]+HOME]=x); git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=([x<HOME]=1); git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo ${a[HOME=7]}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo "${a[ HOME = 7 ]}"; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo ${#a[HOME=7]}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo ${!a[HOME=7]}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo ${a[b[0]+HOME]}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=(abc); echo ${a[0]:HOME=7}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=(abc); echo ${a[a[0]]:0:HOME=7}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'x=abc; : ${x:${HOME[0]}}; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'printf -v '\''a[HOME=7]'\'' x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'read '\''a[HOME=7]'\'' <<<x; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'a=(1); unset '\''a[HOME=7]'\''; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local '\''a[HOME=7]=x'\''; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -v a[HOME=7] ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'test -v '\''a[HOME=7]'\''; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[ -v '\''a[HOME=7]'\'' ]; git log -p'
+corpus_row allow "1 env: the settings environment is left alone" \
+    ': {a[0]}>/dev/null; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'a[0]=x; a[i+1]+=y; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'a=([0]=x [1]=y); git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo ${a[0]} ${#a[@]} ${!a[@]} ${a[@]:1} ${PATH[0]}; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo ${a[0]:-$HOME} "${a[1]}/PATH"; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[ -n "$HOME" ] && x=1; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[[ -v HOME ]] && [[ $PATH == [a-z]* ]]; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[ -v HOME ]; test -v a[0]; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'grep -v '\''a[PATH]'\'' README.md; grep -c '\''a[HOME]='\'' README.md; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo [ ; x=HOME ]=; git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \
     'exec {fd}>/dev/null; git log -1'
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here

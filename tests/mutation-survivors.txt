@@ -72,3 +72,10 @@
 # globals that start unset, which arithmetic reads as 0, and nothing else uses
 # those names.
 .claude/hooks/gate-git-diff.sh	delete	local ai depth in_test=0
+#
+# check_subscript_assignment's early return only skips the walk for a word that
+# opens no subscript while none is open. No bracket in such a word is counted
+# and no text is kept, so walking it gives the same verdict, only more slowly,
+# and nothing reads the function's status.
+.claude/hooks/gate-git-diff.sh	return 0	((start >= 0 || ${#opens[@]})) || return 0
+.claude/hooks/gate-git-diff.sh	delete	((start >= 0 || ${#opens[@]})) || return 0
