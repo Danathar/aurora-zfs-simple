@@ -3333,6 +3333,75 @@ corpus_row refuse "1 env: the settings environment is taken away" \
     '[[ -n "]]" && HOME=7 -eq 7 ]]; git log -p'
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -n $([[ a ]]) || HOME=7 -eq 7 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -n `[[ a ]]` || HOME=7 -eq 7 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -n <([[ a ]]) && HOME=7 -eq 7 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -n ${x:- ]] } && HOME=7 -eq 7 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ x =~ ( ]] ) || HOME=7 -eq 7 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; : ${n:=HOME=7}; }; f; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; : "${n=HOME=7}"; }; f; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; : ${n:= HOME = 7}; }; f; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; cat <<< ${n:=HOME=7}; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -n r; for r in HOME; do r=7; done; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; read n <<< HOME=7; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; read -an <<< HOME=7; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; mapfile n <<< HOME=7; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; printf -v n %s HOME=7; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; printf -vn %s HOME=7; }; f; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ -n $(echo ]]; (true)) && HOME=7 -eq 7 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo `date`; [[ -n `[[ a ]]` || HOME=7 -eq 7 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -i n; }; : ${n:=HOME=7}'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local -i n; printf %s n; }; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local -i printf; printf %s x; }; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'case x in a) :;; esac; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { : ${m:=HOME}; local -i m; }; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[[ -n $([[ a ]]) ]] && ls -lt "$HOME"; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[[ -n `date` ]] && ls -lt "$HOME"; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[[ ( -n a ) ]] && ls -lt "$HOME"; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local -i n; : ${m:=HOME}; for m in HOME; do :; done; }; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local -i n; for n in 1 2; do :; done; read -r line; printf -v out x; }; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
     'echo '\''$'\''$[HOME=7]; git log -p'
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "1 env: the settings environment is taken away" \

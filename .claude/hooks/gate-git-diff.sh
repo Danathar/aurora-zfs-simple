@@ -2363,6 +2363,25 @@ assigns_settings_env() {
     names_subscript_env "$1"
 }
 
+# Whether a word is a name, with or without a subscript, that a `local -i` or
+# `-n` has declared.
+is_typed_name() {
+  [[ "$1" =~ ^([A-Za-z_][A-Za-z0-9_]*)(\[.*\])?$ && "${typed_names}" == *" ${BASH_REMATCH[1]} "* ]]
+}
+
+# `${n=word}` and `${n:=word}` store the word in `n`. Takes every word of one
+# command, redirection targets included, joined: a space splits the word here,
+# so all that follows the `=` is read.
+check_typed_default() {
+  local text="$1"
+  while [[ "${text}" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)(\[[^}]*\])?:?=(.*) ]]; do
+    text="${BASH_REMATCH[3]}"
+    is_typed_name "${BASH_REMATCH[1]}" && names_arithmetic_env "${text}" &&
+      refuse "${SETTINGS_ENV_MSG}"
+  done
+  return 0
+}
+
 # One simple command, as the quote-removed words between two separators:
 # refuse it when it takes the settings environment away from what runs after
 # it. Read on its own pass, after every other refusal, so the messages the
@@ -2572,17 +2591,27 @@ check_settings_env_segment() {
   printf)
     # `printf -v NAME` stores the output in NAME instead of printing it. bash
     # reads -v only as printf's first option, joined or as its own word.
+    # The output is only known when it runs, so any store into a `local -i` or
+    # `-n` name is refused.
+    word=''
     if [[ "${rest[0]-}" == -v ]]; then
-      assigns_settings_env "${rest[1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      word="${rest[1]-}"
     elif [[ "${rest[0]-}" == -v?* ]]; then
-      assigns_settings_env "${rest[0]#-v}" && refuse "${SETTINGS_ENV_MSG}"
+      word="${rest[0]#-v}"
     fi
+    assigns_settings_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+    is_typed_name "${word}" && refuse "${SETTINGS_ENV_MSG}"
     ;;
   read | mapfile | readarray | getopts)
     # Every operand is read as a name, and so is the rest of an option cluster
     # (`read -raNAME`). An option value that happens to be one of the names
     # (`read -p PATH line`) is refused as well, which only over-refuses.
+    # What is read is only known when it runs, so any store into a `local -i`
+    # or `-n` name is refused, `-aNAME` included.
     for word in "${rest[@]}"; do
+      is_typed_name "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      [[ "${word}" =~ ^-[^a]*a(.+)$ ]] && is_typed_name "${BASH_REMATCH[1]}" &&
+        refuse "${SETTINGS_ENV_MSG}"
       [[ "${word}" =~ ^-[a-z]*(.*)$ ]] && word="${BASH_REMATCH[1]}"
       assigns_settings_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
     done
@@ -2590,6 +2619,12 @@ check_settings_env_segment() {
   for | select)
     # `for NAME in ...; do git log -p; done` assigns NAME before every pass.
     assigns_settings_env "${rest[0]-}" && refuse "${SETTINGS_ENV_MSG}"
+    # Each word of the list is stored in a `local -i` or `-n` name in turn.
+    if is_typed_name "${rest[0]-}"; then
+      for word in "${rest[@]:1}"; do
+        names_arithmetic_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      done
+    fi
     ;;
   let)
     # Any operand is an arithmetic expression that can assign a variable it
@@ -2670,6 +2705,10 @@ check_arithmetic_names() {
   local -a frames=() # the `$[` and `${` still open, see check_arithmetic_word
   local -a opens=() # the subscript brackets still open, and their text,
   local subtext=''  # see check_subscript_assignment
+  # `in_test` as it was where each paren or substitution, and the backtick,
+  # opened: a `]]` inside one does not end the `[[ ]]` around it.
+  local -a outer_tests=()
+  local tick_test='' open_frames
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2692,10 +2731,30 @@ check_arithmetic_names() {
           ai=$((ai + 1))
         done
         ai=$((ai - 1))
+      else
+        case "${words[ai]}" in
+        '(' | '$(') outer_tests+=("${in_test}") ;;
+        ')' | '$)')
+          if ((${#outer_tests[@]})); then
+            in_test="${outer_tests[-1]}"
+            unset 'outer_tests[-1]'
+          fi
+          ;;
+        '`')
+          if [[ -z "${tick_test}" ]]; then
+            tick_test="${in_test}"
+          else
+            in_test="${tick_test}"
+            tick_test=''
+          fi
+          ;;
+        *) ;;
+        esac
       fi
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
+    open_frames=${#frames[@]}
     check_arithmetic_word "${raw_words[ai]}"
     check_subscript_assignment "${ai}"
     # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1
@@ -2703,7 +2762,7 @@ check_arithmetic_names() {
     # string and does not end the test. A separator is never one of these.
     case "${raw_words[ai]}" in
     '[[') in_test=1 ;;
-    ']]') in_test=0 ;;
+    ']]') ((open_frames)) || in_test=0 ;; # `${x:- ]] }` is a value
     -v)
       ((in_test)) && names_subscript_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
       ;;
@@ -2789,16 +2848,23 @@ check_arithmetic_names
 
 typed_names=' ' # names a `local -i` or `-n` has declared so far
 segment_words=()
+segment_text='' # the same words and any redirection targets, joined
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
   sep)
+    check_typed_default "${segment_text}"
     check_settings_env_segment "${segment_words[@]}"
     segment_words=()
+    segment_text=''
     ;;
-  word) segment_words+=("${words[idx]}") ;;
-  *) ;;
+  word)
+    segment_words+=("${words[idx]}")
+    segment_text+="${words[idx]} "
+    ;;
+  *) segment_text+="${words[idx]} " ;;
   esac
 done
+check_typed_default "${segment_text}"
 check_settings_env_segment "${segment_words[@]}"
 
 # The whole string with quoting removed, for the one test that is a substring

@@ -79,3 +79,8 @@
 # and nothing reads the function's status.
 .claude/hooks/gate-git-diff.sh	return 0	((start >= 0 || ${#opens[@]})) || return 0
 .claude/hooks/gate-git-diff.sh	delete	((start >= 0 || ${#opens[@]})) || return 0
+#
+# check_arithmetic_names' `local -a outer_tests=()`: without it the array is a
+# global that starts unset, which `+=` and `${#outer_tests[@]}` read as empty,
+# and nothing else uses the name.
+.claude/hooks/gate-git-diff.sh	delete	local -a outer_tests=()
