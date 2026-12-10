@@ -3280,6 +3280,20 @@ corpus_row refuse "1 env: the settings environment is taken away" \
 corpus_row refuse "1 env: the settings environment is taken away" \
     '[[ 1 -lt PATH=1 ]]; git log -1'
 corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ 1 -ne HOME=1 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ 1 -le HOME=1 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ 1 -gt HOME=1 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ 1 -ge HOME=1 ]]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo $[ 1 + PATH = 1 ]; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'x=abc; echo ${x: 0 : HOME=1}; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
     '[[ x=HOME=1 -eq 1 ]]; git log -p'
 corpus_row refuse "1 env: the settings environment is taken away" \
     'f() { local -ia n=HOME=1; }; f; git log -p'
@@ -3300,6 +3314,11 @@ corpus_row allow "1 env: the settings environment is left alone" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row allow "1 env: the settings environment is left alone" \
     '[[ $# -eq 0 ]] && git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo $[ 1 ] PATH ${x: 1} HOME; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local x=HOME y=PATH; }; git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \
     'f() { local -i n=1; local -n r=HOME_DIR; }; git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \

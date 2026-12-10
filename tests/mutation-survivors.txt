@@ -61,3 +61,8 @@
 # `cd / && cmd` refuse (#572).
 .claude/hooks/gate-git-diff.sh	&&	moved="cd ${raw_words[pos + 1]} && " # a later move still replaces it with `cd /`
 .claude/hooks/gate-git-diff.sh	&&	moved='cd / && ' # the worst case: outside any repository
+#
+# check_arithmetic_word's `local rest`: without it the function writes a global
+# `rest`, which nothing reads after the call: check_arithmetic_names runs before
+# check_settings_env_segment, and that one declares its own `local -a rest`.
+.claude/hooks/gate-git-diff.sh	delete	local rest

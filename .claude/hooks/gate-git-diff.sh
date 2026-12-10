@@ -2509,12 +2509,14 @@ check_settings_env_segment() {
       # `-i` makes each value arithmetic (`local -i n=HOME=1` assigns HOME),
       # and `-n` makes the name a reference, so assigning it later assigns
       # the variable its value names (`local -n r=GIT_CONFIG_COUNT; r=0`).
-      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*i ]] && integer=1
-      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*n ]] && nameref=1
+      # export and readonly take no -i, and `export -n` is the unexport read
+      # above; an assignment through either is refused before git regardless.
+      [[ "${word}" =~ ^-[^-]*i ]] && integer=1
+      [[ "${word}" =~ ^-[^-]*n ]] && nameref=1
     done
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
-      if [[ "${word}" == *=* ]] && ((integer || nameref)); then
+      if ((integer || nameref)); then
         names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
       fi
       # `declare PATH=planted:$PATH` and `readonly PATH=x` assign HOME or PATH,
@@ -2619,28 +2621,27 @@ check_arithmetic_names() {
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
-    [[ "${kinds[ai]}" == sep ]] && continue
     # A space inside `$[ ]` or a substring's `${ }` splits it into several
     # words here, though bash reads it as one: read each until the close.
     if [[ -n "${arith_close}" ]]; then
       names_arithmetic_env "${words[ai]}" && refuse "${SETTINGS_ENV_MSG}"
       [[ "${words[ai]}" == *"${arith_close}"* ]] && arith_close=''
-      continue
+    else
+      check_arithmetic_word "${words[ai]}"
+      # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1
+      # -eq 1 ]]` assigns HOME. A separator is never one of these words.
+      case "${words[ai]}" in
+      '[[') in_test=1 ;;
+      ']]') in_test=0 ;;
+      -eq | -ne | -lt | -le | -gt | -ge)
+        if ((in_test)); then
+          names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+          names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+        fi
+        ;;
+      *) ;;
+      esac
     fi
-    check_arithmetic_word "${words[ai]}"
-    # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1 -eq
-    # 1 ]]` assigns HOME.
-    case "${words[ai]}" in
-    '[[') in_test=1 ;;
-    ']]') in_test=0 ;;
-    -eq | -ne | -lt | -le | -gt | -ge)
-      if ((in_test)); then
-        names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
-        names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
-      fi
-      ;;
-    *) ;;
-    esac
   done
 }
 
