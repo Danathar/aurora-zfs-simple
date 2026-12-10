@@ -838,6 +838,14 @@ for ((i = 0; i < ${#command_string}; i++)); do
   '<' | '>')
     # `2>` and `10<`: the digits are the descriptor, not a word, and so is
     # bash's `{name}>` form, which allocates a descriptor into the variable.
+    # That stores the descriptor's number in the name, so `exec {HOME}>f` or
+    # `: {PATH}<<<x` sets an exported variable git reads (HOME=10: git reads
+    # 10/.gitconfig) with no NAME=value word for the settings pass to see.
+    # Refused for the names that pass guards; any other name is a descriptor.
+    if ((!redirect_pending)) &&
+      [[ "${raw_word}" =~ ^\{(GIT_CONFIG[A-Za-z0-9_]*|HOME|PATH|XDG_CONFIG_HOME)\}$ ]]; then
+      refuse "${SETTINGS_ENV_MSG}"
+    fi
     if ((!redirect_pending)) && [[ "${raw_word}" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; then
       raw_word=''
     else
@@ -2464,11 +2472,14 @@ check_settings_env_segment() {
     '') break ;; # the command's name
     *)
       # Any other wrapper: step over its options, an option's value and a bare
-      # number or duration (`timeout -s KILL 5`, `nice -n 5`).
+      # number or duration (`timeout -s KILL 5`, `nice -n 5`). No option of
+      # `command` or `builtin` takes a value: the word after `command -p` is
+      # the command it runs (`command -p read HOME`).
       if [[ "${word}" == -*=* ]]; then
         prev_opt=0
       elif [[ "${word}" == -* ]]; then
         prev_opt=1
+        [[ "${cur}" == command || "${cur}" == builtin ]] && prev_opt=0
       elif [[ "${word}" =~ ^[0-9.]+[smhd]?$ ]] || ((prev_opt)); then
         prev_opt=0
       else
@@ -2491,13 +2502,21 @@ check_settings_env_segment() {
   export | declare | typeset | local | readonly)
     # `export -n NAME` and `declare/typeset/local +x NAME` stop exporting it;
     # an assignment through any of them sets a new value.
-    local unexports=0
+    local unexports=0 integer=0 nameref=0
     for word in "${rest[@]}"; do
       [[ "${name}" == export && "${word}" =~ ^-[^-]*n ]] && unexports=1
       [[ "${name}" != export && "${word}" =~ ^\+.*x ]] && unexports=1
+      # `-i` makes each value arithmetic (`local -i n=HOME=1` assigns HOME),
+      # and `-n` makes the name a reference, so assigning it later assigns
+      # the variable its value names (`local -n r=GIT_CONFIG_COUNT; r=0`).
+      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*i ]] && integer=1
+      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*n ]] && nameref=1
     done
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
+      if [[ "${word}" == *=* ]] && ((integer || nameref)); then
+        names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
       # `declare PATH=planted:$PATH` and `readonly PATH=x` assign HOME or PATH,
       # which are already exported, with no bare NAME=value word to find.
       [[ "${name}" != export && "${word}" =~ ^(HOME|PATH)(\[[^]]*\])?\+?= ]] && refuse "${SETTINGS_ENV_MSG}"
@@ -2573,7 +2592,7 @@ names_arithmetic_env() {
 # word and is read from the word.
 # shellcheck disable=SC2016 # the literal `$(` and `$((` are the text matched
 check_arithmetic_names() {
-  local ai depth
+  local ai depth in_test=0 arith_close=''
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2600,7 +2619,55 @@ check_arithmetic_names() {
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
+    [[ "${kinds[ai]}" == sep ]] && continue
+    # A space inside `$[ ]` or a substring's `${ }` splits it into several
+    # words here, though bash reads it as one: read each until the close.
+    if [[ -n "${arith_close}" ]]; then
+      names_arithmetic_env "${words[ai]}" && refuse "${SETTINGS_ENV_MSG}"
+      [[ "${words[ai]}" == *"${arith_close}"* ]] && arith_close=''
+      continue
+    fi
+    check_arithmetic_word "${words[ai]}"
+    # Both operands of a `[[ ]]` number test are arithmetic: `[[ x=HOME=1 -eq
+    # 1 ]]` assigns HOME.
+    case "${words[ai]}" in
+    '[[') in_test=1 ;;
+    ']]') in_test=0 ;;
+    -eq | -ne | -lt | -le | -gt | -ge)
+      if ((in_test)); then
+        names_arithmetic_env "${words[ai - 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+        names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
+      ;;
+    *) ;;
+    esac
   done
+}
+
+# The other places bash reads arithmetic inside one word, each of which can
+# assign a name it mentions: the legacy `$[ ]` spelling of `$(( ))` (`echo
+# $[HOME=7]`), and the offset and length of a substring expansion (`${x:HOME=1}`,
+# `${x:0:HOME=1}`). `${x:-word}`, `${x:=word}`, `${x:?word}` and `${x:+word}`
+# are the default-value forms, not a substring, and their word is not read.
+# A word that ends with the expression still open sets `arith_close` (a local
+# of check_arithmetic_names) to the character that closes it.
+# shellcheck disable=SC2016 # the literal `$[` and `${` are the text matched
+check_arithmetic_word() {
+  local rest
+  if [[ "$1" == *'$['* ]]; then
+    rest="${1#*'$['}"
+    names_arithmetic_env "${rest}" && refuse "${SETTINGS_ENV_MSG}"
+    [[ "${rest}" == *']'* ]] || arith_close=']'
+  fi
+  rest="$1"
+  while [[ "${rest}" == *'${'* ]]; do
+    rest="${rest#*'${'}"
+    if [[ "${rest}" =~ ^([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?|[0-9]+|[@*]):([^-=?+].*)?$ ]]; then
+      names_arithmetic_env "${BASH_REMATCH[3]-}" && refuse "${SETTINGS_ENV_MSG}"
+      [[ "${BASH_REMATCH[3]-}" == *"}"* ]] || arith_close="}"
+    fi
+  done
+  return 0
 }
 check_arithmetic_names
 

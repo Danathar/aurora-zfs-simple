@@ -3249,6 +3249,61 @@ corpus_row refuse "1 env: the settings environment is taken away" \
 # shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
 corpus_row refuse "1 env: the settings environment is taken away" \
     ': "$(( PATH = 1 ))"; git log -1'
+# A `{name}>` redirection stores the new descriptor's number in name, `$[ ]`
+# is the legacy spelling of `$(( ))`, a substring's offset and length and both
+# sides of a `[[ ]]` number test are arithmetic, a `-i` value is arithmetic and
+# a `-n` value names the variable a later assignment sets. A space inside
+# `$[ ]` or `${ }` still leaves one word to bash.
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'exec {HOME}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'exec {XDG_CONFIG_HOME}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'exec {GIT_CONFIG_COUNT}>/dev/null; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    ': {PATH}<<<x; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo $[ PATH = 1 ]; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo $[HOME=7]; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'x=abc; echo ${x: HOME=1}; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'x=abc; y="${x:0:HOME=1}"; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'echo ${@:HOME=1}; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ 1 -lt PATH=1 ]]; git log -1'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    '[[ x=HOME=1 -eq 1 ]]; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -ia n=HOME=1; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'command -p read HOME <<< 1; git log -p'
+corpus_row refuse "1 env: the settings environment is taken away" \
+    'command -v printf -v HOME 1; git log -p'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'exec {fd}>/dev/null; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'x=abc; echo ${x:1:2} ${x: -1}; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo "${XDG_CONFIG_HOME:-$HOME/.config}" ${PATH:+x}; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "1 env: the settings environment is left alone" \
+    '[[ $# -eq 0 ]] && git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'f() { local -i n=1; local -n r=HOME_DIR; }; git log -1'
+corpus_row allow "1 env: the settings environment is left alone" \
+    'echo "{HOME}>x"; git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \
     '(( i = 1 )); git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \
