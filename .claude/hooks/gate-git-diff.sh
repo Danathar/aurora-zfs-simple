@@ -2610,6 +2610,7 @@ check_settings_env_segment() {
 # at word `$1`. The lexer splits a word at a `$( )` or `$(( ))` inside it, so
 # `HOME=$((7))` is the word `HOME=$` and then the parens: every word joined to
 # the operand by such a group is read, not the words inside the group.
+# shellcheck disable=SC2016 # the literal `$(` is the lexer's own separator
 check_number_operand() {
   local j=$1 step=$2 depth=0 joined=1
   # A paren that opens in the direction of the walk, with none to close it,

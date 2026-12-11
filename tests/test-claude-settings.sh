@@ -3586,6 +3586,7 @@ for arith in \
     'echo {x:HOME=1}; git log -1' \
     'f() { local note=HOME=1; }; f; git log -1' \
     'a=([0]=x [1]=y); echo ${#a[@]}; git log -1' \
+    'a[0]=x; echo HOME=1; git log -1' \
     '[[ $(git rev-list --count HEAD) -gt 1 ]]; git log -1' \
     'x=(a); b=(0); echo ${x[b[0]]:0} ${-} ${$}; git log -1' \
     "awk 'BEGIN{print ENVIRON[\"HOME\"]}'" \
