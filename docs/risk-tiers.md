@@ -85,8 +85,8 @@ read by a human who then acts on it; a widened allow rule or a weakened refusal
 is executed, unprompted, by the next agent that runs here — including the agent
 that proposed the change. That is the one edit a pull request cannot be reviewed
 by its own result, so it takes stated evidence and a reviewer who reads the
-change itself, not only the green run: the hive's reviewer (see
-[Who reviews](#who-reviews)). [`docs/SECURITY-AI.md`](SECURITY-AI.md) says what
+change itself, not only the green run: the owner when it widens the boundary,
+the hive's reviewer when it narrows it (see [Who reviews](#who-reviews)). [`docs/SECURITY-AI.md`](SECURITY-AI.md) says what
 an agent may change there and who reviews it.
 
 ## Why `.github/policies/**` is Tier 3
