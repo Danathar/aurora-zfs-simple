@@ -79,6 +79,9 @@ taking git's settings environment away.|SETTINGS_ENV_MSG|`env -u GIT_CONFIG_COUN
 taking git's settings environment away.|SETTINGS_ENV_MSG|`env -i`|env -i git log -p
 taking git's settings environment away.|SETTINGS_ENV_MSG|`exec -c`|exec -c git log -p
 taking git's settings environment away.|SETTINGS_ENV_MSG|`GIT_CONFIG_COUNT=0`|GIT_CONFIG_COUNT=0; git log -p
+taking git's settings environment away.|SETTINGS_ENV_MSG|`$[HOME=1]`|echo $[HOME=1]; git log -p
+taking git's settings environment away.|SETTINGS_ENV_MSG|`a[HOME=1]`|a[HOME=1]=x; git log -p
+taking git's settings environment away.|SETTINGS_ENV_MSG|`${x:HOME=1}`|echo ${x:HOME=1}; git log -p
 a git option that reads a file.|SHALLOW_FILE_MSG|`git --shallow-file .env log -1`|git --shallow-file .env log -1
 a wrapper command that hands its argument to a shell.|WRAPPER_SHELL_MSG|`flock -c COMMAND`|flock -c COMMAND
 a wrapper command that hands its argument to a shell.|WRAPPER_SHELL_MSG|`--command=COMMAND`|flock /tmp/l --command=COMMAND

@@ -256,8 +256,12 @@ the command name alone would have looked fine:
   `let GIT_CONFIG_COUNT=0`, and the same builtins naming HOME or PATH, as does
   `declare`, `typeset` or `readonly` assigning HOME or PATH and an arithmetic
   command or expansion that names one of these variables (`(( PATH = 1 ))`,
-  `$(( HOME = 1 ))`). They are refused wherever they stand,
-  behind any wrapper. Removing another variable (`unset FOO`) is unaffected.
+  `$(( HOME = 1 ))`, `$[HOME=1]`, an array subscript such as `a[HOME=1]`, a
+  substring offset such as `${x:HOME=1}`, an operand of a `[[ ]]` number
+  test). So do a `{HOME}>` descriptor variable, a `local -i` or `-n` value
+  that names one, and a later store into such a name. They are refused
+  wherever they stand, behind any wrapper. Removing another variable
+  (`unset FOO`) is unaffected.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`

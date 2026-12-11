@@ -280,6 +280,14 @@ refuse() {
   exit 2
 }
 
+# Whether a word of an arithmetic expression names a variable the settings
+# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
+# name. A name that is only read is refused too, which only over-refuses.
+# Defined here because the lexer below already needs it (a `{HOME}>` word).
+names_arithmetic_env() {
+  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
+}
+
 # This file, by a path that still names it after the `cd` below: the budget
 # re-runs it, and so does the reading of a command a program runs behind it
 # (see `unlisted_program_refusal`).
@@ -838,6 +846,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
   '<' | '>')
     # `2>` and `10<`: the digits are the descriptor, not a word, and so is
     # bash's `{name}>` form, which allocates a descriptor into the variable.
+    # That stores a number in the variable it names, so `exec {HOME}>/dev/null`
+    # and `: {PATH[0]}<<<x` set HOME or PATH for every later command (#581).
+    # A subscript is read as arithmetic by check_arithmetic_text below.
+    if ((!redirect_pending)) && [[ "${raw_word}" =~ ^\{([A-Za-z_][A-Za-z0-9_]*)(\[.*\])?\}$ ]] &&
+      names_arithmetic_env "${BASH_REMATCH[1]}"; then
+      refuse "${SETTINGS_ENV_MSG}"
+    fi
     if ((!redirect_pending)) && [[ "${raw_word}" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; then
       raw_word=''
     else
@@ -2335,6 +2350,15 @@ assigns_settings_env() {
   names_settings_env "$1" || [[ "$1" =~ ^(HOME|PATH)(\[[^]]*\])?$ ]]
 }
 
+# Names an earlier `declare`, `typeset` or `local` gave the integer (-i) or
+# nameref (-n) attribute, space-separated. A value stored in one is read as
+# arithmetic, or as the name of the variable the nameref then sets, so
+# `local -i n; n=HOME=7` and `local -n r; r=HOME; r=7` set HOME (#581).
+typed_names=' '
+is_typed_name() {
+  [[ "${typed_names}" == *" ${1%%\[*} "* ]]
+}
+
 # One simple command, as the quote-removed words between two separators:
 # refuse it when it takes the settings environment away from what runs after
 # it. Read on its own pass, after every other refusal, so the messages the
@@ -2362,6 +2386,7 @@ check_settings_env_segment() {
   # command; one in front of a command changes it for that command.
   while ((i < n)) && [[ "${seg[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; do
     names_settings_env "${seg[i]}" && refuse "${SETTINGS_ENV_MSG}"
+    is_typed_name "${seg[i]%%[+=]*}" && names_arithmetic_env "${seg[i]#*=}" && refuse "${SETTINGS_ENV_MSG}"
     ((i++))
   done
   # HOME and PATH are already exported, so a statement made only of
@@ -2468,7 +2493,11 @@ check_settings_env_segment() {
       if [[ "${word}" == -*=* ]]; then
         prev_opt=0
       elif [[ "${word}" == -* ]]; then
+        # No option of `command` takes a value, and `--` is never one: in
+        # `command -p read HOME` and `builtin -- read HOME` the `read` is the
+        # command (#581).
         prev_opt=1
+        [[ "${word}" == -- || "${cur}" == command ]] && prev_opt=0
       elif [[ "${word}" =~ ^[0-9.]+[smhd]?$ ]] || ((prev_opt)); then
         prev_opt=0
       else
@@ -2491,13 +2520,22 @@ check_settings_env_segment() {
   export | declare | typeset | local | readonly)
     # `export -n NAME` and `declare/typeset/local +x NAME` stop exporting it;
     # an assignment through any of them sets a new value.
-    local unexports=0
+    local unexports=0 typed=0
     for word in "${rest[@]}"; do
       [[ "${name}" == export && "${word}" =~ ^-[^-]*n ]] && unexports=1
       [[ "${name}" != export && "${word}" =~ ^\+.*x ]] && unexports=1
+      # `declare -i`, `local -n`: the value is arithmetic, or the name the
+      # nameref sets (`local -i n=GIT_CONFIG_COUNT=0`, `local -n r=HOME`).
+      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*[in] ]] && typed=1
     done
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
+      if ((typed)); then
+        typed_names+="${word%%[[+=]*} "
+      fi
+      if ((typed)) || is_typed_name "${word%%[+=]*}"; then
+        [[ "${word}" == *=* ]] && names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
       # `declare PATH=planted:$PATH` and `readonly PATH=x` assign HOME or PATH,
       # which are already exported, with no bare NAME=value word to find.
       [[ "${name}" != export && "${word}" =~ ^(HOME|PATH)(\[[^]]*\])?\+?= ]] && refuse "${SETTINGS_ENV_MSG}"
@@ -2509,10 +2547,13 @@ check_settings_env_segment() {
   printf)
     # `printf -v NAME` stores the output in NAME instead of printing it. bash
     # reads -v only as printf's first option, joined or as its own word.
+    # Into an integer or nameref name the value is only known when it runs.
     if [[ "${rest[0]-}" == -v ]]; then
       assigns_settings_env "${rest[1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      is_typed_name "${rest[1]-}" && refuse "${SETTINGS_ENV_MSG}"
     elif [[ "${rest[0]-}" == -v?* ]]; then
       assigns_settings_env "${rest[0]#-v}" && refuse "${SETTINGS_ENV_MSG}"
+      is_typed_name "${rest[0]#-v}" && refuse "${SETTINGS_ENV_MSG}"
     fi
     ;;
   read | mapfile | readarray | getopts)
@@ -2522,11 +2563,20 @@ check_settings_env_segment() {
     for word in "${rest[@]}"; do
       [[ "${word}" =~ ^-[a-z]*(.*)$ ]] && word="${BASH_REMATCH[1]}"
       assigns_settings_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      # What is read into an integer or nameref name is known only when it
+      # runs, so storing into one is refused outright.
+      is_typed_name "${word}" && refuse "${SETTINGS_ENV_MSG}"
     done
     ;;
   for | select)
     # `for NAME in ...; do git log -p; done` assigns NAME before every pass.
     assigns_settings_env "${rest[0]-}" && refuse "${SETTINGS_ENV_MSG}"
+    # Into an integer or nameref name each listed word is stored as a value.
+    if is_typed_name "${rest[0]-}"; then
+      for word in "${rest[@]:1}"; do
+        names_arithmetic_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      done
+    fi
     ;;
   let)
     # Any operand is an arithmetic expression that can assign a variable it
@@ -2554,13 +2604,6 @@ check_settings_env_segment() {
     ;;
   esac
   return 0
-}
-
-# Whether a word of an arithmetic expression names a variable the settings
-# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
-# name. A name that is only read is refused too, which only over-refuses.
-names_arithmetic_env() {
-  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
 }
 
 # `(( PATH = 1 ))` and `$(( HOME = 1 ))` assign the name with no NAME=value
@@ -2600,9 +2643,77 @@ check_arithmetic_names() {
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
+    # Inside `[[ ]]` both operands of a number test are arithmetic:
+    # `[[ x=HOME=1 -eq 1 ]]` sets HOME (#581). The words on either side are
+    # read wherever the operator stands, so a nested test cannot end the
+    # reading early; in `[ ]` and `test` it only over-refuses.
+    case "${words[ai]}" in
+    -eq | -ne | -lt | -le | -gt | -ge)
+      if [[ "${kinds[ai]}" == word ]]; then
+        ((ai > 0)) && [[ "${kinds[ai - 1]}" == word ]] && names_arithmetic_env "${words[ai - 1]}" &&
+          refuse "${SETTINGS_ENV_MSG}"
+        ((ai + 1 < ${#words[@]})) && [[ "${kinds[ai + 1]}" == word ]] && names_arithmetic_env "${words[ai + 1]}" &&
+          refuse "${SETTINGS_ENV_MSG}"
+      fi
+      ;;
+    *) ;;
+    esac
   done
 }
 check_arithmetic_names
+
+# The text from `ai` up to the `$2` that closes a `$1` already read, nested
+# pairs counted, into `span`; `ai` is left on the closing character, or past
+# the end when nothing closes it.
+arithmetic_span() {
+  local ch depth=1
+  span=''
+  while ((ai < ${#command_string})); do
+    ch="${command_string:ai:1}"
+    if [[ "${ch}" == "$1" ]]; then
+      ((depth++))
+    elif [[ "${ch}" == "$2" ]]; then
+      ((--depth)) || return 0
+    fi
+    span+="${ch}"
+    ((ai++))
+  done
+}
+
+# Bash also reads as arithmetic, beside `$(( ))` and `(( ))`, the legacy
+# `$[ ]`, an array subscript (`a[HOME=7]=x`, `${a[HOME=7]}`, `{a[HOME=7]}>f`,
+# #583) and the offset and length of a substring (`${x:HOME=1}`,
+# `${x:0:HOME=1}`, `${!y:HOME=1}`), and each can assign a variable it names
+# (#581). They are read off the string as typed, up to the bracket that closes
+# them with nested brackets counted, so a space inside does not end them. A
+# `${x:-w}`, `${x:=w}`, `${x:?w}` or `${x:+w}` is a default value, not a
+# substring, and is not read: `${XDG_CONFIG_HOME:-$HOME/.config}` passes.
+# Quote marks are not followed, so the same text inside single quotes is
+# refused too, which only over-refuses; they are dropped before the test.
+check_arithmetic_text() {
+  local ai ch prev='' span
+  [[ "${command_string}" == *'['* || "${command_string}" == *'${'* ]] || return 0
+  for ((ai = 0; ai < ${#command_string}; ai++)); do
+    ch="${command_string:ai:1}"
+    if [[ "${ch}" == '[' && "${prev}" == [A-Za-z0-9_\$] ]]; then
+      ((ai++))
+      arithmetic_span '[' ']'
+      names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      ch=']'
+    elif [[ "${ch}" == '{' && "${prev}" == '$' ]] &&
+      [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])(\[[^]]*\])?:[^-=?+] ]]; then
+      # Past the first character after the colon; read before the test
+      # below runs a match of its own.
+      ai=$((ai + ${#BASH_REMATCH[0]}))
+      names_arithmetic_env "${BASH_REMATCH[2]//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      arithmetic_span '{' '}'
+      names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      ch='}'
+    fi
+    prev="${ch}"
+  done
+}
+check_arithmetic_text
 
 segment_words=()
 for ((idx = 0; idx < ${#words[@]}; idx++)); do

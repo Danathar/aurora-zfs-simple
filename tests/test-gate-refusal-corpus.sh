@@ -38,7 +38,7 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 
 # SHA-256 of the canonical tests/fixtures/gate-refusal-corpus.json in
 # Danathar/atomic-image-builder. Copy the file from there; never edit it here.
-CANONICAL_SHA256="9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af"
+CANONICAL_SHA256="e573b7c4ab2e6bc3c4cf808cc668b6e5f3267ef0c0b0cc88cbde52eaccbc6ad7"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this repository's gate is stricter and refuses them anyway.
@@ -56,10 +56,15 @@ CANONICAL_SHA256="9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479
 #       them, but the gate lets git log run after a `cd` only for a bare literal
 #       operand with no CDPATH in the string, and refuses every other move
 #       (#565).
+#   config-reach-allow-declare-integer  `declare -i n=1; git log -p`: the gate
+#       refuses every `declare` / `typeset` assignment in a string that then
+#       runs an allow-listed command or git (EXPORT_ENV_MSG in the hook),
+#       rather than read which of its options export (#581).
 OVER_REFUSED_ROWS=(
     config-removal-allow-env-split-other-u
     dir-change-cdpath-allow-dot-slash
     dir-change-cdpath-allow-root
+    config-reach-allow-declare-integer
 )
 
 for required in "${CORPUS}" "${SETTINGS}"; do
