@@ -3566,6 +3566,7 @@ for arith in \
     'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p' \
     'y=; a[HOME=7${y#[}]=x; git log -p' \
     'echo argv[ ; a[HOME=7]=x; git log -p' \
+    'echo argv[ ; echo ${x:HOME=1}; git log -p' \
     'wait -p GIT_CONFIG_COUNT; git log -p' \
     'wait -pGIT_CONFIG_COUNT; git log -p' \
     'wait -fnp HOME; git log -p' \
