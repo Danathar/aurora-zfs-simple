@@ -3531,6 +3531,10 @@ for arith in \
     ': ${x:HO""ME=1}; git log -p' \
     '[[ x=HOME=1 -eq 1 ]]; git log -p' \
     '[[ 1 -lt PATH=1 ]]; git log -1' \
+    '[[ HOME=1 -ne 0 ]]; git log -p' \
+    '[[ HOME=1 -le 1 ]]; git log -p' \
+    '[[ HOME=1 -gt 0 ]]; git log -p' \
+    '[[ HOME=1 -ge 0 ]]; git log -p' \
     '[[ -n $([[ a ]]) || HOME=7 -eq 7 ]]; git log -p' \
     'f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p' \
     'f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p' \
@@ -3564,7 +3568,11 @@ for arith in \
     'git log --format='"'"'%h [%an]'"'"' -3' \
     'f() { local i; for i in 1 2; do echo $i; done; }; f; git log -1' \
     'f() { local -i n=3; n=n+1; for n in 1 2; do :; done; }; f; git log -1' \
-    'command -p git log -1'; do
+    'command -p git log -1' \
+    'echo ${a[0]}; echo HOME=1; git log -1' \
+    'x=abc; echo ${x:1}; echo HOME=1; git log -1' \
+    'echo {x:HOME=1}; git log -1' \
+    'f() { local note=HOME=1; }; f; git log -1'; do
     corpus_row allow "1 env: the settings environment is left alone" "${arith}"
 done
 

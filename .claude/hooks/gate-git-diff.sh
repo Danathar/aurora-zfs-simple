@@ -2649,12 +2649,8 @@ check_arithmetic_names() {
     # reading early; in `[ ]` and `test` it only over-refuses.
     case "${words[ai]}" in
     -eq | -ne | -lt | -le | -gt | -ge)
-      if [[ "${kinds[ai]}" == word ]]; then
-        ((ai > 0)) && [[ "${kinds[ai - 1]}" == word ]] && names_arithmetic_env "${words[ai - 1]}" &&
-          refuse "${SETTINGS_ENV_MSG}"
-        ((ai + 1 < ${#words[@]})) && [[ "${kinds[ai + 1]}" == word ]] && names_arithmetic_env "${words[ai + 1]}" &&
-          refuse "${SETTINGS_ENV_MSG}"
-      fi
+      names_arithmetic_env "${words[ai - 1]}" && refuse "${SETTINGS_ENV_MSG}"
+      names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
       ;;
     *) ;;
     esac
@@ -2673,7 +2669,7 @@ arithmetic_span() {
     if [[ "${ch}" == "$1" ]]; then
       ((depth++))
     elif [[ "${ch}" == "$2" ]]; then
-      ((--depth)) || return 0
+      ((--depth)) || break
     fi
     span+="${ch}"
     ((ai++))
@@ -2692,14 +2688,12 @@ arithmetic_span() {
 # refused too, which only over-refuses; they are dropped before the test.
 check_arithmetic_text() {
   local ai ch prev='' span
-  [[ "${command_string}" == *'['* || "${command_string}" == *'${'* ]] || return 0
   for ((ai = 0; ai < ${#command_string}; ai++)); do
     ch="${command_string:ai:1}"
     if [[ "${ch}" == '[' && "${prev}" == [A-Za-z0-9_\$] ]]; then
       ((ai++))
       arithmetic_span '[' ']'
       names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
-      ch=']'
     elif [[ "${ch}" == '{' && "${prev}" == '$' ]] &&
       [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])(\[[^]]*\])?:[^-=?+] ]]; then
       # Past the first character after the colon; read before the test
@@ -2708,7 +2702,6 @@ check_arithmetic_text() {
       names_arithmetic_env "${BASH_REMATCH[2]//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
       arithmetic_span '{' '}'
       names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
-      ch='}'
     fi
     prev="${ch}"
   done
