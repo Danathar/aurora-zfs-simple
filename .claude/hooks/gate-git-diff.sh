@@ -2643,7 +2643,7 @@ check_number_operand() {
 # word and is read from the word.
 # shellcheck disable=SC2016 # the literal `$(` and `$((` are the text matched
 check_arithmetic_names() {
-  local ai depth
+  local ai depth double_bracket=0
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2671,11 +2671,14 @@ check_arithmetic_names() {
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
     # Inside `[[ ]]` both operands of a number test are arithmetic:
-    # `[[ x=HOME=1 -eq 1 ]]` sets HOME (#581). The words on either side are
-    # read wherever the operator stands, so a nested test cannot end the
-    # reading early; in `[ ]` and `test` it only over-refuses.
+    # `[[ x=HOME=1 -eq 1 ]]` sets HOME (#581). Elsewhere the same letters are
+    # options (`ls -lt $HOME`, `perl -ne`), so the operands are read only once
+    # a `[[` has been seen. No `]]` clears that, so a nested test cannot end
+    # the reading early; a later `[ ]` or option is over-refused.
     case "${words[ai]}" in
+    '[[') double_bracket=1 ;;
     -eq | -ne | -lt | -le | -gt | -ge)
+      ((double_bracket)) || continue
       check_number_operand $((ai - 1)) -1
       check_number_operand $((ai + 1)) 1
       ;;

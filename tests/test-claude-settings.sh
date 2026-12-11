@@ -3567,7 +3567,8 @@ for arith in \
     corpus_row refuse "1 env: the settings environment is taken away" "${arith}"
 done
 # The same shapes with no guarded name in them, the default-value forms,
-# which are not substrings, and a subscript that only reads a guarded name.
+# which are not substrings, a subscript that only reads a guarded name, and
+# options spelled like a number test with no `[[` before them.
 # shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
 for arith in \
     'exec {fd}>/dev/null; git log -1' \
@@ -3597,7 +3598,10 @@ for arith in \
     'a=(1); echo ${a[i=0]}; git log -1' \
     '( [ "$HOME" = /x ] ) && git log -1' \
     '[ -d "$HOME" -a "$n" -gt 1 ]; git log -1' \
-    '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1'; do
+    '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1' \
+    'ls -lt $HOME; git log -1' \
+    'grep -le PATH f; git log -1' \
+    "perl -ne '/HOME/' f; git log -1"; do
     corpus_row allow "1 env: the settings environment is left alone" "${arith}"
 done
 
