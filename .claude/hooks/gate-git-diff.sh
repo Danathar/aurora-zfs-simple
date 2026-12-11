@@ -280,6 +280,14 @@ refuse() {
   exit 2
 }
 
+# Whether a word of an arithmetic expression names a variable the settings
+# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
+# name. A name that is only read is refused too, which only over-refuses.
+# Defined here because the lexer below already needs it (a `{HOME}>` word).
+names_arithmetic_env() {
+  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
+}
+
 # This file, by a path that still names it after the `cd` below: the budget
 # re-runs it, and so does the reading of a command a program runs behind it
 # (see `unlisted_program_refusal`).
@@ -373,7 +381,7 @@ EXPORT_ENV_MSG='blocked: an assignment made by the export family (`export NAME=v
 GIT_CONFIG_MSG='blocked: `git -c NAME=VALUE`, `--config-env=NAME=VAR`, `--exec-path`, `--upload-pack` and `--receive-pack` each hand git a setting or a program to load, and several of those settings name a program git then runs: `git -c diff.external=prog diff HEAD~1` runs prog once per changed path, and `git --config-env=diff.external=VAR diff HEAD~1` reaches the same driver with the value held in a variable -- the same code execution this gate refuses for `GIT_EXTERNAL_DIFF=prog git diff HEAD~1`, spelled as an option instead of as an environment. A list of which config keys run a program is the wrong shape for the refusal: diff.external, diff.*.command, difftool.*.cmd, core.pager, pager.*, core.editor, core.sshCommand, core.hooksPath, core.fsmonitor, alias.*, filter.*.clean, uploadpack.packObjectsHook and credential.helper all do, and git keeps adding them -- so the option is refused whatever it carries. `--git-dir DIR`, and `--bare`, which is `--git-dir=.`, hand git a whole repository config to load: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and the safe.bareRepository=explicit setting in .claude/settings.json lets exactly that spelling through, because naming the directory is what makes it explicit. Set the value in the repository config, which is a command of its own and prompts on its own, or run git without it.'
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
-SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `getopts`, `printf -v`, the name of a `for` / `select` loop, a `let` expression, a `declare` / `typeset` / `readonly` assignment of HOME or PATH, an arithmetic command or expansion that names one of them such as `(( PATH = 1 ))` or `$(( HOME = 1 ))`), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
+SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `getopts`, `printf -v`, `wait -p`, the name of a `for` / `select` loop, a `let` expression, a `declare` / `typeset` / `readonly` assignment of HOME or PATH, an arithmetic command or expansion that names one of them such as `(( PATH = 1 ))` or `$(( HOME = 1 ))`; so does `$[ ]`, a substring offset or length, or an operand of a `[[ ]]` number test that names one, even to read it, and an array subscript that names one and holds =, ++ or --), a `{HOME}>` descriptor variable, a `declare` / `typeset` / `local` -i value or -n target that names one, a later assignment or `for` loop that stores such a name in an -i or -n variable, `read`, `mapfile` / `readarray`, `getopts` or `printf -v` into an -i or -n variable whatever the value (use a plain variable, declared without -i or -n), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
 SHALLOW_FILE_MSG='blocked: `git --shallow-file FILE` (and `--shallow-file=FILE`) makes git read FILE as the list of shallow commits before any subcommand runs, and the error it prints for a line it cannot parse quotes that line: `git --shallow-file .env log -1` prints the first NAME=value line of .env past the Read(./.env) deny rule, under the Bash(git log:*) allow row. It is a read of a file this gate cannot hold to the operand scan, so the option is refused whatever it names. Run git without it.'
@@ -838,6 +846,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
   '<' | '>')
     # `2>` and `10<`: the digits are the descriptor, not a word, and so is
     # bash's `{name}>` form, which allocates a descriptor into the variable.
+    # That stores a number in the variable it names, so `exec {HOME}>/dev/null`
+    # and `: {PATH[0]}<<<x` set HOME or PATH for every later command (#581).
+    # A subscript is read as arithmetic by check_arithmetic_text below.
+    if ((!redirect_pending)) && [[ "${raw_word}" =~ ^\{([A-Za-z_][A-Za-z0-9_]*)(\[.*\])?\}$ ]] &&
+      names_arithmetic_env "${BASH_REMATCH[1]}"; then
+      refuse "${SETTINGS_ENV_MSG}"
+    fi
     if ((!redirect_pending)) && [[ "${raw_word}" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; then
       raw_word=''
     else
@@ -2335,6 +2350,15 @@ assigns_settings_env() {
   names_settings_env "$1" || [[ "$1" =~ ^(HOME|PATH)(\[[^]]*\])?$ ]]
 }
 
+# Names an earlier `declare`, `typeset` or `local` gave the integer (-i) or
+# nameref (-n) attribute, space-separated. A value stored in one is read as
+# arithmetic, or as the name of the variable the nameref then sets, so
+# `local -i n; n=HOME=7` and `local -n r; r=HOME; r=7` set HOME (#581).
+typed_names=' '
+is_typed_name() {
+  [[ "${typed_names}" == *" ${1%%\[*} "* ]]
+}
+
 # One simple command, as the quote-removed words between two separators:
 # refuse it when it takes the settings environment away from what runs after
 # it. Read on its own pass, after every other refusal, so the messages the
@@ -2362,6 +2386,7 @@ check_settings_env_segment() {
   # command; one in front of a command changes it for that command.
   while ((i < n)) && [[ "${seg[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; do
     names_settings_env "${seg[i]}" && refuse "${SETTINGS_ENV_MSG}"
+    is_typed_name "${seg[i]%%[+=]*}" && names_arithmetic_env "${seg[i]#*=}" && refuse "${SETTINGS_ENV_MSG}"
     ((i++))
   done
   # HOME and PATH are already exported, so a statement made only of
@@ -2468,7 +2493,11 @@ check_settings_env_segment() {
       if [[ "${word}" == -*=* ]]; then
         prev_opt=0
       elif [[ "${word}" == -* ]]; then
+        # No option of `command` takes a value, and `--` is never one: in
+        # `command -p read HOME` and `builtin -- read HOME` the `read` is the
+        # command (#581).
         prev_opt=1
+        [[ "${word}" == -- || "${cur}" == command ]] && prev_opt=0
       elif [[ "${word}" =~ ^[0-9.]+[smhd]?$ ]] || ((prev_opt)); then
         prev_opt=0
       else
@@ -2491,13 +2520,22 @@ check_settings_env_segment() {
   export | declare | typeset | local | readonly)
     # `export -n NAME` and `declare/typeset/local +x NAME` stop exporting it;
     # an assignment through any of them sets a new value.
-    local unexports=0
+    local unexports=0 typed=0
     for word in "${rest[@]}"; do
       [[ "${name}" == export && "${word}" =~ ^-[^-]*n ]] && unexports=1
       [[ "${name}" != export && "${word}" =~ ^\+.*x ]] && unexports=1
+      # `declare -i`, `local -n`: the value is arithmetic, or the name the
+      # nameref sets (`local -i n=GIT_CONFIG_COUNT=0`, `local -n r=HOME`).
+      [[ "${name}" != export && "${name}" != readonly && "${word}" =~ ^-[^-]*[in] ]] && typed=1
     done
     for word in "${rest[@]}"; do
       [[ "${word}" == [-+]* ]] && continue
+      if ((typed)); then
+        typed_names+="${word%%[[+=]*} "
+      fi
+      if ((typed)) || is_typed_name "${word%%[+=]*}"; then
+        [[ "${word}" == *=* ]] && names_arithmetic_env "${word#*=}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
       # `declare PATH=planted:$PATH` and `readonly PATH=x` assign HOME or PATH,
       # which are already exported, with no bare NAME=value word to find.
       [[ "${name}" != export && "${word}" =~ ^(HOME|PATH)(\[[^]]*\])?\+?= ]] && refuse "${SETTINGS_ENV_MSG}"
@@ -2509,10 +2547,13 @@ check_settings_env_segment() {
   printf)
     # `printf -v NAME` stores the output in NAME instead of printing it. bash
     # reads -v only as printf's first option, joined or as its own word.
+    # Into an integer or nameref name the value is only known when it runs.
     if [[ "${rest[0]-}" == -v ]]; then
       assigns_settings_env "${rest[1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      is_typed_name "${rest[1]-}" && refuse "${SETTINGS_ENV_MSG}"
     elif [[ "${rest[0]-}" == -v?* ]]; then
       assigns_settings_env "${rest[0]#-v}" && refuse "${SETTINGS_ENV_MSG}"
+      is_typed_name "${rest[0]#-v}" && refuse "${SETTINGS_ENV_MSG}"
     fi
     ;;
   read | mapfile | readarray | getopts)
@@ -2522,11 +2563,29 @@ check_settings_env_segment() {
     for word in "${rest[@]}"; do
       [[ "${word}" =~ ^-[a-z]*(.*)$ ]] && word="${BASH_REMATCH[1]}"
       assigns_settings_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      # What is read into an integer or nameref name is known only when it
+      # runs, so storing into one is refused outright.
+      is_typed_name "${word}" && refuse "${SETTINGS_ENV_MSG}"
+    done
+    ;;
+  wait)
+    # `wait -p NAME` unsets NAME before it waits, and with -n stores a process
+    # id there. NAME is joined to the option cluster or is the next word.
+    for ((j = 0; j < ${#rest[@]}; j++)); do
+      [[ "${rest[j]}" =~ ^-[fn]*p(.*)$ ]] || continue
+      value="${BASH_REMATCH[1]:-${rest[j + 1]-}}"
+      assigns_settings_env "${value}" && refuse "${SETTINGS_ENV_MSG}"
     done
     ;;
   for | select)
     # `for NAME in ...; do git log -p; done` assigns NAME before every pass.
     assigns_settings_env "${rest[0]-}" && refuse "${SETTINGS_ENV_MSG}"
+    # Into an integer or nameref name each listed word is stored as a value.
+    if is_typed_name "${rest[0]-}"; then
+      for word in "${rest[@]:1}"; do
+        names_arithmetic_env "${word}" && refuse "${SETTINGS_ENV_MSG}"
+      done
+    fi
     ;;
   let)
     # Any operand is an arithmetic expression that can assign a variable it
@@ -2556,11 +2615,31 @@ check_settings_env_segment() {
   return 0
 }
 
-# Whether a word of an arithmetic expression names a variable the settings
-# pass guards: a GIT_CONFIG* name, HOME, XDG_CONFIG_HOME or PATH, as a whole
-# name. A name that is only read is refused too, which only over-refuses.
-names_arithmetic_env() {
-  [[ "$1" =~ (^|[^A-Za-z0-9_])(GIT_CONFIG|(HOME|PATH|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)) ]]
+# The operand of a `[[ ]]` number test that ends (step -1) or starts (step 1)
+# at word `$1`. The lexer splits a word at a `$( )`, `$(( ))` or backtick pair
+# inside it, so `HOME=$((7))` is the word `HOME=$` and then the parens: every
+# word joined to the operand by such a group is read, not the words inside the
+# group.
+# shellcheck disable=SC2016 # the literal `$(` is the lexer's own separator
+check_number_operand() {
+  local j=$1 step=$2 depth=0 tick=0 joined=1
+  # A paren that opens in the direction of the walk, with none to close it,
+  # takes depth below zero: the operand began inside a `( )` group of the test.
+  while ((depth >= 0)) && [[ -n "${kinds[j]-}" ]]; do
+    case "${kinds[j]}${words[j]}" in
+    'sep`') tick=$((!tick)) joined=1 ;;
+    'sep(' | 'sep$(') depth=$((depth + step)) joined=1 ;;
+    'sep)' | 'sep$)') depth=$((depth - step)) joined=1 ;;
+    *)
+      if ((!depth && !tick)); then
+        ((joined)) || break
+        names_arithmetic_env "${words[j]}" && refuse "${SETTINGS_ENV_MSG}"
+        joined=0
+      fi
+      ;;
+    esac
+    j=$((j + step))
+  done
 }
 
 # `(( PATH = 1 ))` and `$(( HOME = 1 ))` assign the name with no NAME=value
@@ -2573,7 +2652,7 @@ names_arithmetic_env() {
 # word and is read from the word.
 # shellcheck disable=SC2016 # the literal `$(` and `$((` are the text matched
 check_arithmetic_names() {
-  local ai depth
+  local ai depth double_bracket=0
   # Held in a variable: a quoted `$((` inside the expansion below is a bad
   # substitution to bash 5.2.
   local expansion_open='$(('
@@ -2600,9 +2679,116 @@ check_arithmetic_names() {
     elif [[ "${words[ai]}" == *"${expansion_open}"* ]]; then
       names_arithmetic_env "${words[ai]#*"${expansion_open}"}" && refuse "${SETTINGS_ENV_MSG}"
     fi
+    # Inside `[[ ]]` both operands of a number test are arithmetic:
+    # `[[ x=HOME=1 -eq 1 ]]` sets HOME (#581). Elsewhere the same letters are
+    # options (`ls -lt $HOME`, `perl -ne`), so the operands are read only once
+    # a `[[` has been seen. No `]]` clears that, so a nested test cannot end
+    # the reading early; a later `[ ]` or option is over-refused.
+    case "${words[ai]}" in
+    '[[') double_bracket=1 ;;
+    -eq | -ne | -lt | -le | -gt | -ge)
+      ((double_bracket)) || continue
+      check_number_operand $((ai - 1)) -1
+      check_number_operand $((ai + 1)) 1
+      ;;
+    *) ;;
+    esac
   done
 }
 check_arithmetic_names
+
+# The text from `ai` up to the `$2` that closes a `$1` already read, nested
+# pairs counted, into `span`; `ai` is left on the closing character, or past
+# the end when nothing closes it.
+arithmetic_span() {
+  local ch depth=1
+  span=''
+  while ((ai < ${#command_string})); do
+    ch="${command_string:ai:1}"
+    if [[ "${ch}" == "$1" ]]; then
+      ((depth++))
+    elif [[ "${ch}" == "$2" ]]; then
+      ((--depth)) || break
+    fi
+    span+="${ch}"
+    ((ai++))
+  done
+}
+
+# Reads the subscript that starts at `ai` and refuses it when it assigns a
+# guarded variable. A `[` with no `]` anywhere after it (`grep -F 'argv['`) is
+# not a subscript: `ai` goes back to the `[`'s side so the scan resumes there.
+# One that only fails to balance (`a[HOME=7${y#[}]=x`) is still read.
+check_subscript() {
+  local start=${ai}
+  arithmetic_span '[' ']'
+  if ((ai >= ${#command_string})) && [[ "${span}" != *']'* ]]; then
+    ai=$((start - 1))
+    return 0
+  fi
+  subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
+  return 0
+}
+
+# Whether the text of a subscript, quote marks dropped, names a guarded
+# variable and holds an operator that can store into it (`=` in any of its
+# forms, `++`, `--`). A subscript that only reads one, such as
+# `ENVIRON["HOME"]` in an awk program or `os.environ["PATH"]` in python,
+# changes nothing and passes.
+subscript_assigns_env() {
+  local text="${1//[\'\"\\]/}"
+  names_arithmetic_env "${text}" && [[ "${text}" == *[=]* || "${text}" == *++* || "${text}" == *--* ]]
+}
+
+# Bash also reads as arithmetic, beside `$(( ))` and `(( ))`, the legacy
+# `$[ ]`, an array subscript (`a[HOME=7]=x`, `${a[HOME=7]}`, `{a[HOME=7]}>f`,
+# #583), including one that starts an element of a `NAME=( )` or `NAME+=( )`
+# list (`a=([HOME=7]=x)`), and the offset and length of a substring
+# (`${x:HOME=1}`, `${x:0:HOME=1}`, `${!y:HOME=1}`, `${-:HOME=1}`), and each can
+# assign a variable it names (#581). They are read off the string as typed, up
+# to the bracket that closes them with nested brackets counted, so a space
+# inside does not end them. A `${x:-w}`, `${x:=w}`, `${x:?w}` or `${x:+w}` is
+# a default value, not a substring, and is not read:
+# `${XDG_CONFIG_HOME:-$HOME/.config}` passes. Quote marks are not followed, so
+# the same text inside single quotes is refused too, which only over-refuses;
+# they are dropped before the test.
+check_arithmetic_text() {
+  local ai ch prev='' span list_depth=0
+  for ((ai = 0; ai < ${#command_string}; ai++)); do
+    ch="${command_string:ai:1}"
+    if ((list_depth)); then
+      case "${ch}" in
+      '(') ((list_depth++)) ;;
+      ')') ((list_depth--)) ;;
+      *) ;;
+      esac
+    elif [[ "${ch}" == '(' && "${prev}" == '=' ]]; then
+      list_depth=1
+    fi
+    if [[ "${ch}" == '[' ]] && { [[ "${prev}" == [A-Za-z0-9_\$] ]] ||
+      { ((list_depth)) && [[ "${prev}" == [\(\ $'\t\n'] ]]; }; }; then
+      ((ai++))
+      check_subscript
+    elif [[ "${ch}" == '{' && "${prev}" == '$' ]] &&
+      [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!]) ]]; then
+      # Onto the last character of the name, then past a subscript, nested
+      # brackets counted, to the colon that starts an offset.
+      ai=$((ai + ${#BASH_REMATCH[0]}))
+      if [[ "${command_string:ai+1:1}" == '[' ]]; then
+        ai=$((ai + 2))
+        check_subscript
+      fi
+      # The span starts on the character before the colon, the name's last
+      # or the subscript's `]`, which can name no guarded variable.
+      if [[ "${command_string:ai+1:2}" =~ ^:[^-=?+] ]]; then
+        arithmetic_span '{' '}'
+        names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
+    fi
+    prev="${ch}"
+  done
+}
+check_arithmetic_text
 
 segment_words=()
 for ((idx = 0; idx < ${#words[@]}; idx++)); do

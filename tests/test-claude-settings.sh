@@ -3503,6 +3503,119 @@ corpus_row refuse "1 env: the settings environment is taken away" \
     '(( 1 ))(( PATH = 1 )); git log -1'
 corpus_row allow "1 env: the settings environment is left alone" \
     '(( x = 1 )); echo PATH'
+# Other places bash reads as arithmetic, or stores into a guarded name with no
+# NAME=value word (#581, #583): a `{name}>` descriptor variable, `$[ ]`, an
+# array subscript, a substring's offset and length, a `[[ ]]` number test, a
+# `local -i` / `-n` value and a later store into such a name, and a builtin
+# behind `command -p` or `builtin`.
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for arith in \
+    'exec {HOME}>/dev/null; git log -p' \
+    ': {PATH}<<<x; git log -1' \
+    ': {XDG_CONFIG_HOME}>/dev/null; git log -p' \
+    ': {GIT_CONFIG_COUNT[0]}>/dev/null; git log -p' \
+    ': {PATH[0]}>/dev/null; git log -1' \
+    ': {a[PATH=7]}>/dev/null; git log -1' \
+    'echo $[HOME=7]; git log -p' \
+    'a=(1); : $[ a[0], HOME=7 ]; git log -p' \
+    'a[HOME=7]=x; git log -p' \
+    'echo ${a[HOME=7]}; git log -p' \
+    'echo "${a[ GIT_CONFIG_COUNT = 0 ]}"; git log -p' \
+    'a[b[PATH=7]]=x; git log -1' \
+    'x=abc; y="${x:HOME=1}"; git log -p' \
+    'x=abc; echo ${x:0:HOME=1}; git log -p' \
+    'x=abc; : ${x: ${#x}, HOME=7}; git log -p' \
+    'x=abc; y=x; : ${!y:HOME=7}; git log -p' \
+    ': ${@:PATH=1}; git log -1' \
+    ': ${a[HOME=1]:0}; git log -p' \
+    ': ${x:HO""ME=1}; git log -p' \
+    '[[ x=HOME=1 -eq 1 ]]; git log -p' \
+    '[[ 1 -lt PATH=1 ]]; git log -1' \
+    '[[ HOME=1 -ne 0 ]]; git log -p' \
+    '[[ HOME=1 -le 1 ]]; git log -p' \
+    '[[ HOME=1 -gt 0 ]]; git log -p' \
+    '[[ HOME=1 -ge 0 ]]; git log -p' \
+    '[[ -n $([[ a ]]) || HOME=7 -eq 7 ]]; git log -p' \
+    'f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p' \
+    'f() { local -n r=GIT_CONFIG_COUNT; r=0; }; f; git log -p' \
+    'f() { local -i n; n=HOME=7; }; f; git log -p' \
+    'f() { local -i n=1; n+=HOME=7; }; f; git log -p' \
+    'f() { local -n r; r=HOME; r=7; }; f; git log -p' \
+    'f() { local -i n; local n=HOME=7; }; f; git log -p' \
+    'f() { local -i n; read n <<< HOME=7; }; f; git log -p' \
+    'f() { local -n r; for r in HOME; do r=7; done; }; f; git log -p' \
+    'f() { local -in n; printf -v n x; }; f; git log -p' \
+    'f() { local -i n; printf -vn x; }; f; git log -p' \
+    'command -p read HOME <<< 1; git log -p' \
+    'command -p printf -v HOME 1; git log -p' \
+    'builtin -- read HOME <<< 1; git log -p' \
+    'nice -- printf -v PATH x; git log -1' \
+    'a=([HOME=7]=x); git log -p' \
+    'a=(x [HOME=7]=y); git log -p' \
+    'a+=([HOME=7]=x); git log -p' \
+    'a+=( [PATH++]=x ); git log -1' \
+    '[[ HOME=$((7)) -eq 7 ]]; git log -p' \
+    '[[ HOME=$(echo 7) -eq 7 ]]; git log -p' \
+    '[[ 7 -eq HOME=$((7)) ]]; git log -p' \
+    '[[ HOME=$(echo 7; :) -eq 7 ]]; git log -p' \
+    '[[ HOME=`echo 7` -eq 7 ]]; git log -p' \
+    '[[ 7 -eq `echo`HOME=7 ]]; git log -p' \
+    'echo ${-:HOME=1}; git log -p' \
+    'echo ${$:HOME=1}; git log -p' \
+    'echo ${?:PATH=1}; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p' \
+    'y=; a[HOME=7${y#[}]=x; git log -p' \
+    'echo argv[ ; a[HOME=7]=x; git log -p' \
+    'echo argv[ ; echo ${x:HOME=1}; git log -p' \
+    'wait -p GIT_CONFIG_COUNT; git log -p' \
+    'wait -pGIT_CONFIG_COUNT; git log -p' \
+    'wait -fnp HOME; git log -p' \
+    'sleep 0 & wait -n -pPATH; git log -1' \
+    'command wait -p PATH; git log -1'; do
+    corpus_row refuse "1 env: the settings environment is taken away" "${arith}"
+done
+# The same shapes with no guarded name in them, the default-value forms,
+# which are not substrings, a subscript that only reads a guarded name, and
+# options spelled like a number test with no `[[` before them.
+# shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
+for arith in \
+    'exec {fd}>/dev/null; git log -1' \
+    'echo $[1+1]; git log -1' \
+    'a=(1 2); echo ${a[0]} ${a[@]}; git log -1' \
+    'echo ${HOME:0:3}; git log -1' \
+    'x=abc; echo ${x:1:2}; git log -1' \
+    'echo ${PATH%%:*}; git log -1' \
+    'echo "${XDG_CONFIG_HOME:-$HOME/.config}"; git log -1' \
+    'echo "${x:=PATH}" "${x:?HOME}" "${x:+HOME}"; git log -1' \
+    '[[ $n -eq 1 ]]; git log -1' \
+    'git log --format='"'"'%h [%an]'"'"' -3' \
+    'f() { local i; for i in 1 2; do echo $i; done; }; f; git log -1' \
+    'f() { local -i n=3; n=n+1; for n in 1 2; do :; done; }; f; git log -1' \
+    'command -p git log -1' \
+    'echo ${a[0]}; echo HOME=1; git log -1' \
+    'x=abc; echo ${x:1}; echo HOME=1; git log -1' \
+    'echo {x:HOME=1}; git log -1' \
+    'f() { local note=HOME=1; }; f; git log -1' \
+    'a=([0]=x [1]=y); echo ${#a[@]}; git log -1' \
+    'a[0]=x; echo HOME=1; git log -1' \
+    '[[ $(git rev-list --count HEAD) -gt 1 ]]; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:0} ${-} ${$}; git log -1' \
+    "awk 'BEGIN{print ENVIRON[\"HOME\"]}'" \
+    "python3 -c 'import os; print(os.environ[\"PATH\"])'; git log -1" \
+    "jq '.env[\"PATH\"]' package.json; git log -1" \
+    'a=(1); echo ${a[i=0]}; git log -1' \
+    '( [ "$HOME" = /x ] ) && git log -1' \
+    '[ -d "$HOME" -a "$n" -gt 1 ]; git log -1' \
+    '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1' \
+    'ls -lt $HOME; git log -1' \
+    'grep -le PATH f; git log -1' \
+    "perl -ne '/HOME/' f; git log -1" \
+    "grep -F 'argv[' -- \"\$HOME/x\"" \
+    "grep -F '\${a[' -- \"\$HOME/x\"" \
+    'wait; echo $HOME; git log -1' \
+    'sleep 0 & wait -n -p pid; git log -1'; do
+    corpus_row allow "1 env: the settings environment is left alone" "${arith}"
+done
 
 # unshare's -w/--wd and -R/--root start the command in another directory, as
 # env -C does; its other options (--net, -n) leave the directory alone, so a
