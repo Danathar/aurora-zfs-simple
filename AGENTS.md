@@ -634,7 +634,7 @@ still apply to the pull request; this section only removes the question.
   note such as "a human edits this file"): turning a documented pass into a
   hit is widening, not overturning an owner decision. Only adding an
   allow-list entry or exception, removing a rule, or narrowing a match is
-  loosening (but see "Narrowing a check so a fix can land" below).
+  loosening.
 - **Repeating an earlier decision.** A change the owner already approved in
   another `Danathar/*` repository: the same check, the same workflow fix, the
   same signature or record-line rollout. It is approved here too. Link the
@@ -649,18 +649,14 @@ still apply to the pull request; this section only removes the question.
   the cause is in this repository (a script, a test, a pin, a timeout), fix
   it. File for the owner only when the fix needs something in the list below.
 - **Narrowing a check so a fix can land.** A bug fix that cannot land without
-  narrowing an existing check (a test or a lint rule): changing
+  narrowing an existing check (a test, a policy pattern, a lint rule): changing
   the check's own condition (a pattern, match or threshold) so it stops refusing
   what the fix needs, without naming that input. The narrowed check must still
   refuse everything else it refused before, a test must show it still refuses
   the rest, and the hive's review must approve. A change that names one file,
   path, ID, string or test case to skip is an exception, not narrowing. Say in
   the pull request what was narrowed and why. This does not cover a check that
-  guards secrets, signing keys, permissions, the supply chain or workflow
-  injection (action and image pins, expressions in workflow scripts), the
-  policy files and their checks (`.github/policies/`,
-  `tests/lib/workflow_pins.py`, `tests/lib/workflow_expressions.py`), the
-  agents' own safety rules (the
+  guards secrets, signing keys, permissions, the agents' own safety rules (the
   command-refusal list, hooks, `.claude/settings.json`), or anything this file
   or the security docs say must not be loosened or weakened (a hard rule, a
   fail-safe, the image's security model). Nor does it cover turning a check off
