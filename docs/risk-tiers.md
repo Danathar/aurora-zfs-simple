@@ -39,7 +39,9 @@ pull request has to state, and the hive's reviewer is who asks for it. The owner
 still reviews exactly these: a new permission, token scope or secret;
 `.github/rulesets/**`; `.github/CODEOWNERS`, if one is ever added; anything that
 reads, moves or uses a signing key, such as the push/verify/sign steps of
-`build.yml`; and `LICENSE*`.
+`build.yml`; `LICENSE*`; and widening the agents' own boundary (a new allow
+rule in `.claude/settings.json`, a weaker `PreToolUse` gate, or a loosened
+check), as `AGENTS.md` and `docs/SECURITY-AI.md` say. Narrowing it is routine.
 
 Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on CI and the hive's review.
 
