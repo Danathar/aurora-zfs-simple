@@ -2606,6 +2606,30 @@ check_settings_env_segment() {
   return 0
 }
 
+# The operand of a `[[ ]]` number test that ends (step -1) or starts (step 1)
+# at word `$1`. The lexer splits a word at a `$( )` or `$(( ))` inside it, so
+# `HOME=$((7))` is the word `HOME=$` and then the parens: every word joined to
+# the operand by such a group is read, not the words inside the group.
+check_number_operand() {
+  local j=$1 step=$2 depth=0 joined=1
+  # A paren that opens in the direction of the walk, with none to close it,
+  # takes depth below zero: the operand began inside a `( )` group of the test.
+  while ((depth >= 0)) && [[ -n "${kinds[j]-}" ]]; do
+    case "${kinds[j]}${words[j]}" in
+    'sep(' | 'sep$(') depth=$((depth + step)) joined=1 ;;
+    'sep)' | 'sep$)') depth=$((depth - step)) joined=1 ;;
+    *)
+      if ((!depth)); then
+        ((joined)) || break
+        names_arithmetic_env "${words[j]}" && refuse "${SETTINGS_ENV_MSG}"
+        joined=0
+      fi
+      ;;
+    esac
+    j=$((j + step))
+  done
+}
+
 # `(( PATH = 1 ))` and `$(( HOME = 1 ))` assign the name with no NAME=value
 # word once the operator has spaces round it, and HOME, PATH and the settings
 # env are already exported, so the next git is looked up in a folder named 1 or
@@ -2649,8 +2673,8 @@ check_arithmetic_names() {
     # reading early; in `[ ]` and `test` it only over-refuses.
     case "${words[ai]}" in
     -eq | -ne | -lt | -le | -gt | -ge)
-      names_arithmetic_env "${words[ai - 1]}" && refuse "${SETTINGS_ENV_MSG}"
-      names_arithmetic_env "${words[ai + 1]-}" && refuse "${SETTINGS_ENV_MSG}"
+      check_number_operand $((ai - 1)) -1
+      check_number_operand $((ai + 1)) 1
       ;;
     *) ;;
     esac
@@ -2676,32 +2700,62 @@ arithmetic_span() {
   done
 }
 
+# Whether the text of a subscript, quote marks dropped, names a guarded
+# variable and holds an operator that can store into it (`=` in any of its
+# forms, `++`, `--`). A subscript that only reads one, such as
+# `ENVIRON["HOME"]` in an awk program or `os.environ["PATH"]` in python,
+# changes nothing and passes.
+subscript_assigns_env() {
+  local text="${1//[\'\"\\]/}"
+  names_arithmetic_env "${text}" && [[ "${text}" == *[=]* || "${text}" == *++* || "${text}" == *--* ]]
+}
+
 # Bash also reads as arithmetic, beside `$(( ))` and `(( ))`, the legacy
 # `$[ ]`, an array subscript (`a[HOME=7]=x`, `${a[HOME=7]}`, `{a[HOME=7]}>f`,
-# #583) and the offset and length of a substring (`${x:HOME=1}`,
-# `${x:0:HOME=1}`, `${!y:HOME=1}`), and each can assign a variable it names
-# (#581). They are read off the string as typed, up to the bracket that closes
-# them with nested brackets counted, so a space inside does not end them. A
-# `${x:-w}`, `${x:=w}`, `${x:?w}` or `${x:+w}` is a default value, not a
-# substring, and is not read: `${XDG_CONFIG_HOME:-$HOME/.config}` passes.
-# Quote marks are not followed, so the same text inside single quotes is
-# refused too, which only over-refuses; they are dropped before the test.
+# #583), including one that starts an element of a `NAME=( )` or `NAME+=( )`
+# list (`a=([HOME=7]=x)`), and the offset and length of a substring
+# (`${x:HOME=1}`, `${x:0:HOME=1}`, `${!y:HOME=1}`, `${-:HOME=1}`), and each can
+# assign a variable it names (#581). They are read off the string as typed, up
+# to the bracket that closes them with nested brackets counted, so a space
+# inside does not end them. A `${x:-w}`, `${x:=w}`, `${x:?w}` or `${x:+w}` is
+# a default value, not a substring, and is not read:
+# `${XDG_CONFIG_HOME:-$HOME/.config}` passes. Quote marks are not followed, so
+# the same text inside single quotes is refused too, which only over-refuses;
+# they are dropped before the test.
 check_arithmetic_text() {
-  local ai ch prev='' span
+  local ai ch prev='' span list_depth=0
   for ((ai = 0; ai < ${#command_string}; ai++)); do
     ch="${command_string:ai:1}"
-    if [[ "${ch}" == '[' && "${prev}" == [A-Za-z0-9_\$] ]]; then
+    if ((list_depth)); then
+      case "${ch}" in
+      '(') ((list_depth++)) ;;
+      ')') ((list_depth--)) ;;
+      *) ;;
+      esac
+    elif [[ "${ch}" == '(' && "${prev}" == '=' ]]; then
+      list_depth=1
+    fi
+    if [[ "${ch}" == '[' ]] && { [[ "${prev}" == [A-Za-z0-9_\$] ]] ||
+      { ((list_depth)) && [[ "${prev}" == [\(\ $'\t\n'] ]]; }; }; then
       ((ai++))
       arithmetic_span '[' ']'
-      names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
     elif [[ "${ch}" == '{' && "${prev}" == '$' ]] &&
-      [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])(\[[^]]*\])?:[^-=?+] ]]; then
-      # Past the first character after the colon; read before the test
-      # below runs a match of its own.
+      [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!]) ]]; then
+      # Onto the last character of the name, then past a subscript, nested
+      # brackets counted, to the colon that starts an offset.
       ai=$((ai + ${#BASH_REMATCH[0]}))
-      names_arithmetic_env "${BASH_REMATCH[2]//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
-      arithmetic_span '{' '}'
-      names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      if [[ "${command_string:ai+1:1}" == '[' ]]; then
+        ai=$((ai + 2))
+        arithmetic_span '[' ']'
+        subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
+      # The span starts on the character before the colon, the name's last
+      # or the subscript's `]`, which can name no guarded variable.
+      if [[ "${command_string:ai+1:2}" =~ ^:[^-=?+] ]]; then
+        arithmetic_span '{' '}'
+        names_arithmetic_env "${span//[\'\"\\]/}" && refuse "${SETTINGS_ENV_MSG}"
+      fi
     fi
     prev="${ch}"
   done

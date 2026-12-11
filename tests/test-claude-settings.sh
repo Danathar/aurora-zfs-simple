@@ -3549,11 +3549,23 @@ for arith in \
     'command -p read HOME <<< 1; git log -p' \
     'command -p printf -v HOME 1; git log -p' \
     'builtin -- read HOME <<< 1; git log -p' \
-    'nice -- printf -v PATH x; git log -1'; do
+    'nice -- printf -v PATH x; git log -1' \
+    'a=([HOME=7]=x); git log -p' \
+    'a=(x [HOME=7]=y); git log -p' \
+    'a+=([HOME=7]=x); git log -p' \
+    'a+=( [PATH++]=x ); git log -1' \
+    '[[ HOME=$((7)) -eq 7 ]]; git log -p' \
+    '[[ HOME=$(echo 7) -eq 7 ]]; git log -p' \
+    '[[ 7 -eq HOME=$((7)) ]]; git log -p' \
+    '[[ HOME=$(echo 7; :) -eq 7 ]]; git log -p' \
+    'echo ${-:HOME=1}; git log -p' \
+    'echo ${$:HOME=1}; git log -p' \
+    'echo ${?:PATH=1}; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p'; do
     corpus_row refuse "1 env: the settings environment is taken away" "${arith}"
 done
-# The same shapes with no guarded name in them, and the default-value forms,
-# which are not substrings.
+# The same shapes with no guarded name in them, the default-value forms,
+# which are not substrings, and a subscript that only reads a guarded name.
 # shellcheck disable=SC2016 # the spellings are handed to the hook, not run here
 for arith in \
     'exec {fd}>/dev/null; git log -1' \
@@ -3572,7 +3584,17 @@ for arith in \
     'echo ${a[0]}; echo HOME=1; git log -1' \
     'x=abc; echo ${x:1}; echo HOME=1; git log -1' \
     'echo {x:HOME=1}; git log -1' \
-    'f() { local note=HOME=1; }; f; git log -1'; do
+    'f() { local note=HOME=1; }; f; git log -1' \
+    'a=([0]=x [1]=y); echo ${#a[@]}; git log -1' \
+    '[[ $(git rev-list --count HEAD) -gt 1 ]]; git log -1' \
+    'x=(a); b=(0); echo ${x[b[0]]:0} ${-} ${$}; git log -1' \
+    "awk 'BEGIN{print ENVIRON[\"HOME\"]}'" \
+    "python3 -c 'import os; print(os.environ[\"PATH\"])'; git log -1" \
+    "jq '.env[\"PATH\"]' package.json; git log -1" \
+    'a=(1); echo ${a[i=0]}; git log -1' \
+    '( [ "$HOME" = /x ] ) && git log -1' \
+    '[ -d "$HOME" -a "$n" -gt 1 ]; git log -1' \
+    '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1'; do
     corpus_row allow "1 env: the settings environment is left alone" "${arith}"
 done
 
