@@ -202,19 +202,14 @@ and are repeated because the consequence is security-relevant, not just social:
   job that can reach the signing secret.
 - **granting any new workflow `packages: write`, `contents: write`, or access to
   `secrets`.**
-
-Changing the permission table in `.claude/settings.json`, or the `PreToolUse`
-gate at `.claude/hooks/gate-git-diff.sh`, still starts with an issue, as
-`CONTRIBUTING.md` asks, but it needs no owner decision, so it is not on that
-list. That pair is the boundary an agent works inside: the `deny` list is what
-keeps a tool call off `cosign.key` and off `git push --force`, and the gate is
-what keeps the allow-listed commands from reaching past it. Widening either is the one change
-whose own result cannot review it, so it is Tier 3 in
-[`docs/risk-tiers.md`](risk-tiers.md) rather than the prose tier the rest of
-`.claude/` sits in: the pull request states its evidence, and it merges on CI
-plus the hive's reviewer, not the owner's review (owner decision 2026-11-23).
-Narrowing the boundary, with a new refusal or a removed allow row, is ordinary
-work.
+- **changing the permission table in `.claude/settings.json`, or the `PreToolUse`
+  gate at `.claude/hooks/gate-git-diff.sh`.** That pair is the boundary an agent
+  works inside: the `deny` list is what keeps a tool call off `cosign.key` and
+  off `git push --force`, and the gate is what keeps the allow-listed commands
+  from reaching past it. Widening either is the one change whose own result
+  cannot review it, so it is Tier 3 in [`docs/risk-tiers.md`](risk-tiers.md)
+  rather than the prose tier the rest of `.claude/` sits in. Narrowing the
+  boundary — a new refusal, a removed allow row — is ordinary work.
 
 Every refusal below also depends on the gate finishing in time. Claude Code
 runs a command when its `PreToolUse` hook overruns the hook timeout (60

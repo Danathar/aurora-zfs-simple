@@ -346,13 +346,9 @@ if require_nonempty "docs/SECURITY-AI.md's free-to-do list" "${security_free}"; 
         "${security_free}" "tests"
 fi
 
-# The middle part: what needs a human first, and what does not. The two
-# boundary files are in the top tier of the table above, and a tier answer no
-# agent-facing document repeats is one an agent never reads, so the claim is
-# checked on both sides. Since the owner decision of 2026-11-23 they merge on CI
-# plus the hive's reviewer, so the section names them and says so, and the
-# human-decision list itself (its bullets up to the first blank line) leaves
-# them out.
+# The middle list: what needs a human first. The two boundary files are in the
+# top tier of the table above, and a tier answer no agent-facing document
+# repeats is one an agent never reads, so the claim is checked on both sides.
 security_human=$(
     awk '
         /^Requires a human decision first/ { in_section = 1; next }
@@ -360,27 +356,11 @@ security_human=$(
         in_section
     ' "${SECURITY_AI}"
 )
-security_human_list=$(
-    awk '
-        /^Requires a human decision first/ { in_section = 1; next }
-        in_section && /^- /                { in_list = 1 }
-        in_list && /^$/                    { exit }
-        in_list
-    ' "${SECURITY_AI}"
-)
-if require_nonempty "docs/SECURITY-AI.md's human-decision section" "${security_human}"; then
+if require_nonempty "docs/SECURITY-AI.md's human-decision list" "${security_human}"; then
     assert_contains "it names the permission table" \
         "${security_human}" ".claude/settings.json"
     assert_contains "it names the PreToolUse gate" \
         "${security_human}" ".claude/hooks/gate-git-diff.sh"
-    assert_contains "it says they merge on the hive's reviewer, not the owner's" \
-        "$(tr '\n' ' ' <<<"${security_human}")" "plus the hive's reviewer, not the owner's review"
-fi
-if require_nonempty "docs/SECURITY-AI.md's human-decision list" "${security_human_list}"; then
-    assert_not_contains "the human-decision list leaves out the permission table" \
-        "${security_human_list}" ".claude/settings.json"
-    assert_not_contains "and the PreToolUse gate" \
-        "${security_human_list}" ".claude/hooks/gate-git-diff.sh"
 fi
 
 security_never=$(
