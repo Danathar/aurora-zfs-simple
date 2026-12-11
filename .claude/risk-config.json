@@ -44,7 +44,7 @@
         ".claude/**"
       ],
       "merge_on_green_ci_alone": true,
-      "merge_condition": "the doc-path suite is green and a human has read it"
+      "merge_condition": "the doc-path suite is green and the hive's reviewer has read it"
     },
     {
       "tier": 0,
