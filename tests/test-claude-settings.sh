@@ -3563,7 +3563,14 @@ for arith in \
     'echo ${-:HOME=1}; git log -p' \
     'echo ${$:HOME=1}; git log -p' \
     'echo ${?:PATH=1}; git log -1' \
-    'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p'; do
+    'x=(a); b=(0); echo ${x[b[0]]:HOME=1}; git log -p' \
+    'y=; a[HOME=7${y#[}]=x; git log -p' \
+    'echo argv[ ; a[HOME=7]=x; git log -p' \
+    'wait -p GIT_CONFIG_COUNT; git log -p' \
+    'wait -pGIT_CONFIG_COUNT; git log -p' \
+    'wait -fnp HOME; git log -p' \
+    'sleep 0 & wait -n -pPATH; git log -1' \
+    'command wait -p PATH; git log -1'; do
     corpus_row refuse "1 env: the settings environment is taken away" "${arith}"
 done
 # The same shapes with no guarded name in them, the default-value forms,
@@ -3601,7 +3608,11 @@ for arith in \
     '(echo "$HOME"); [[ ( 2 -gt 1 ) ]]; git log -1' \
     'ls -lt $HOME; git log -1' \
     'grep -le PATH f; git log -1' \
-    "perl -ne '/HOME/' f; git log -1"; do
+    "perl -ne '/HOME/' f; git log -1" \
+    "grep -F 'argv[' -- \"\$HOME/x\"" \
+    "grep -F '\${a[' -- \"\$HOME/x\"" \
+    'wait; echo $HOME; git log -1' \
+    'sleep 0 & wait -n -p pid; git log -1'; do
     corpus_row allow "1 env: the settings environment is left alone" "${arith}"
 done
 

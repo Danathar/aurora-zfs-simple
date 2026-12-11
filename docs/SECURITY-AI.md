@@ -252,14 +252,17 @@ the command name alone would have looked fine:
   `safe.bareRepository=all`, so `git log -p` inside a planted bare folder
   runs its textconv program again. So do the builtins that store a value in
   a variable: `read GIT_CONFIG_COUNT`, `mapfile` / `readarray`, `getopts`,
-  `printf -v GIT_CONFIG_COUNT`, `for GIT_CONFIG_COUNT in 0`, `select` and
+  `printf -v GIT_CONFIG_COUNT`, `wait -p GIT_CONFIG_COUNT`, `for GIT_CONFIG_COUNT in 0`, `select` and
   `let GIT_CONFIG_COUNT=0`, and the same builtins naming HOME or PATH, as does
   `declare`, `typeset` or `readonly` assigning HOME or PATH and an arithmetic
   command or expansion that names one of these variables (`(( PATH = 1 ))`,
   `$(( HOME = 1 ))`, `$[HOME=1]`, an array subscript such as `a[HOME=1]`, a
   substring offset such as `${x:HOME=1}`, an operand of a `[[ ]]` number
-  test). So do a `{HOME}>` descriptor variable, a `local -i` or `-n` value
-  that names one, and a later store into such a name. They are refused
+  test). So do a `{HOME}>` descriptor variable and a `declare`, `typeset` or
+  `local` `-i` value or `-n` target that names one. A later assignment or
+  `for` loop into such an `-i` or `-n` name is refused when its value names
+  one; `read`, `mapfile` / `readarray`, `getopts` and `printf -v` into such a
+  name are refused whatever the value. They are refused
   wherever they stand, behind any wrapper. Removing another variable
   (`unset FOO`) is unaffected.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE

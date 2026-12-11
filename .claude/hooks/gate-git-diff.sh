@@ -381,7 +381,7 @@ EXPORT_ENV_MSG='blocked: an assignment made by the export family (`export NAME=v
 GIT_CONFIG_MSG='blocked: `git -c NAME=VALUE`, `--config-env=NAME=VAR`, `--exec-path`, `--upload-pack` and `--receive-pack` each hand git a setting or a program to load, and several of those settings name a program git then runs: `git -c diff.external=prog diff HEAD~1` runs prog once per changed path, and `git --config-env=diff.external=VAR diff HEAD~1` reaches the same driver with the value held in a variable -- the same code execution this gate refuses for `GIT_EXTERNAL_DIFF=prog git diff HEAD~1`, spelled as an option instead of as an environment. A list of which config keys run a program is the wrong shape for the refusal: diff.external, diff.*.command, difftool.*.cmd, core.pager, pager.*, core.editor, core.sshCommand, core.hooksPath, core.fsmonitor, alias.*, filter.*.clean, uploadpack.packObjectsHook and credential.helper all do, and git keeps adding them -- so the option is refused whatever it carries. `--git-dir DIR`, and `--bare`, which is `--git-dir=.`, hand git a whole repository config to load: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and the safe.bareRepository=explicit setting in .claude/settings.json lets exactly that spelling through, because naming the directory is what makes it explicit. Set the value in the repository config, which is a command of its own and prompts on its own, or run git without it.'
 
 # shellcheck disable=SC2016 # the message quotes shell spellings as literal text
-SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `getopts`, `printf -v`, the name of a `for` / `select` loop, a `let` expression, a `declare` / `typeset` / `readonly` assignment of HOME or PATH, an arithmetic command or expansion that names one of them such as `(( PATH = 1 ))` or `$(( HOME = 1 ))`), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
+SETTINGS_ENV_MSG='blocked: this command takes git'"'"'s settings environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) away from git or overwrites it. .claude/settings.json sets safe.bareRepository=explicit through those variables so git refuses a bare repository a branch commits; without them git falls back to safe.bareRepository=all, and `git log -p` loads the planted folder'"'"'s config and runs the diff textconv program it names. `unset GIT_CONFIG_COUNT`, `export -n`, `declare +x` / `typeset +x` / `local +x`, `env -u GIT_CONFIG_COUNT` (or --unset), a bare `GIT_CONFIG_COUNT=0` statement, a statement of its own that assigns HOME or PATH (both already exported, so it reaches the git after it), `env -a NAME` / `--argv0 NAME` followed by any of these (the NAME is not the command), a builtin that stores a value in one of those variables or in HOME or PATH (`read`, `mapfile` / `readarray`, `getopts`, `printf -v`, `wait -p`, the name of a `for` / `select` loop, a `let` expression, a `declare` / `typeset` / `readonly` assignment of HOME or PATH, an arithmetic command or expansion that names one of them such as `(( PATH = 1 ))` or `$(( HOME = 1 ))`; so does `$[ ]`, a substring offset or length, or an operand of a `[[ ]]` number test that names one, even to read it, and an array subscript that names one and holds =, ++ or --), a `{HOME}>` descriptor variable, a `declare` / `typeset` / `local` -i value or -n target that names one, a later assignment or `for` loop that stores such a name in an -i or -n variable, `read`, `mapfile` / `readarray`, `getopts` or `printf -v` into an -i or -n variable whatever the value (use a plain variable, declared without -i or -n), and the two that empty the whole environment -- `env -i` (or a lone -, or --ignore-environment) and bash'"'"'s `exec -c` -- each made the planted program run, so they are refused wherever they stand in the string, behind any wrapper, whatever command follows. Run the command without touching those variables; removing or un-exporting any other variable is not affected.'
 
 # shellcheck disable=SC2016 # the option spellings are what the reader has to see
 SHALLOW_FILE_MSG='blocked: `git --shallow-file FILE` (and `--shallow-file=FILE`) makes git read FILE as the list of shallow commits before any subcommand runs, and the error it prints for a line it cannot parse quotes that line: `git --shallow-file .env log -1` prints the first NAME=value line of .env past the Read(./.env) deny rule, under the Bash(git log:*) allow row. It is a read of a file this gate cannot hold to the operand scan, so the option is refused whatever it names. Run git without it.'
@@ -2568,6 +2568,15 @@ check_settings_env_segment() {
       is_typed_name "${word}" && refuse "${SETTINGS_ENV_MSG}"
     done
     ;;
+  wait)
+    # `wait -p NAME` unsets NAME before it waits, and with -n stores a process
+    # id there. NAME is joined to the option cluster or is the next word.
+    for ((j = 0; j < ${#rest[@]}; j++)); do
+      [[ "${rest[j]}" =~ ^-[fn]*p(.*)$ ]] || continue
+      value="${BASH_REMATCH[1]:-${rest[j + 1]-}}"
+      assigns_settings_env "${value}" && refuse "${SETTINGS_ENV_MSG}"
+    done
+    ;;
   for | select)
     # `for NAME in ...; do git log -p; done` assigns NAME before every pass.
     assigns_settings_env "${rest[0]-}" && refuse "${SETTINGS_ENV_MSG}"
@@ -2706,6 +2715,21 @@ arithmetic_span() {
   done
 }
 
+# Reads the subscript that starts at `ai` and refuses it when it assigns a
+# guarded variable. A `[` with no `]` anywhere after it (`grep -F 'argv['`) is
+# not a subscript: `ai` goes back to the `[`'s side so the scan resumes there.
+# One that only fails to balance (`a[HOME=7${y#[}]=x`) is still read.
+check_subscript() {
+  local start=${ai}
+  arithmetic_span '[' ']'
+  if ((ai >= ${#command_string})) && [[ "${span}" != *']'* ]]; then
+    ai=$((start - 1))
+    return 0
+  fi
+  subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
+  return 0
+}
+
 # Whether the text of a subscript, quote marks dropped, names a guarded
 # variable and holds an operator that can store into it (`=` in any of its
 # forms, `++`, `--`). A subscript that only reads one, such as
@@ -2744,8 +2768,7 @@ check_arithmetic_text() {
     if [[ "${ch}" == '[' ]] && { [[ "${prev}" == [A-Za-z0-9_\$] ]] ||
       { ((list_depth)) && [[ "${prev}" == [\(\ $'\t\n'] ]]; }; }; then
       ((ai++))
-      arithmetic_span '[' ']'
-      subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
+      check_subscript
     elif [[ "${ch}" == '{' && "${prev}" == '$' ]] &&
       [[ "${command_string:ai+1}" =~ ^!?([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?\$!]) ]]; then
       # Onto the last character of the name, then past a subscript, nested
@@ -2753,8 +2776,7 @@ check_arithmetic_text() {
       ai=$((ai + ${#BASH_REMATCH[0]}))
       if [[ "${command_string:ai+1:1}" == '[' ]]; then
         ai=$((ai + 2))
-        arithmetic_span '[' ']'
-        subscript_assigns_env "${span}" && refuse "${SETTINGS_ENV_MSG}"
+        check_subscript
       fi
       # The span starts on the character before the colon, the name's last
       # or the subscript's `]`, which can name no guarded variable.
