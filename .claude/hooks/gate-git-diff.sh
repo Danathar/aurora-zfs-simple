@@ -2607,20 +2607,22 @@ check_settings_env_segment() {
 }
 
 # The operand of a `[[ ]]` number test that ends (step -1) or starts (step 1)
-# at word `$1`. The lexer splits a word at a `$( )` or `$(( ))` inside it, so
-# `HOME=$((7))` is the word `HOME=$` and then the parens: every word joined to
-# the operand by such a group is read, not the words inside the group.
+# at word `$1`. The lexer splits a word at a `$( )`, `$(( ))` or backtick pair
+# inside it, so `HOME=$((7))` is the word `HOME=$` and then the parens: every
+# word joined to the operand by such a group is read, not the words inside the
+# group.
 # shellcheck disable=SC2016 # the literal `$(` is the lexer's own separator
 check_number_operand() {
-  local j=$1 step=$2 depth=0 joined=1
+  local j=$1 step=$2 depth=0 tick=0 joined=1
   # A paren that opens in the direction of the walk, with none to close it,
   # takes depth below zero: the operand began inside a `( )` group of the test.
   while ((depth >= 0)) && [[ -n "${kinds[j]-}" ]]; do
     case "${kinds[j]}${words[j]}" in
+    'sep`') tick=$((!tick)) joined=1 ;;
     'sep(' | 'sep$(') depth=$((depth + step)) joined=1 ;;
     'sep)' | 'sep$)') depth=$((depth - step)) joined=1 ;;
     *)
-      if ((!depth)); then
+      if ((!depth && !tick)); then
         ((joined)) || break
         names_arithmetic_env "${words[j]}" && refuse "${SETTINGS_ENV_MSG}"
         joined=0

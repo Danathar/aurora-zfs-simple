@@ -3558,6 +3558,8 @@ for arith in \
     '[[ HOME=$(echo 7) -eq 7 ]]; git log -p' \
     '[[ 7 -eq HOME=$((7)) ]]; git log -p' \
     '[[ HOME=$(echo 7; :) -eq 7 ]]; git log -p' \
+    '[[ HOME=`echo 7` -eq 7 ]]; git log -p' \
+    '[[ 7 -eq `echo`HOME=7 ]]; git log -p' \
     'echo ${-:HOME=1}; git log -p' \
     'echo ${$:HOME=1}; git log -p' \
     'echo ${?:PATH=1}; git log -1' \
