@@ -47,8 +47,8 @@ Review is what catches it.
   [`SECURITY-AI.md`](SECURITY-AI.md#labels-carry-authority--automation-must-not-apply-them)
   has the list.
 - **Evidence in proportion to reach.** [`risk-tiers.md`](risk-tiers.md) says a
-  Tier 3 change needs a human and stated evidence. The `area/*` labels describe
-  a change; they do not block a merge.
+  Tier 3 change needs the hive's reviewer and stated evidence. The `area/*`
+  labels describe a change; they do not block a merge.
 - **No publishing from a pull request.** The `if:` conditions on the
   publishing steps of [`build.yml`](../.github/workflows/build.yml) stop a pull
   request's build from pushing or signing an image, and `build.yml` runs on a

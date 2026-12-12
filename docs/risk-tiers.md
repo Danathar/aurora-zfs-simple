@@ -9,12 +9,12 @@ radius**: who or what is damaged if the change is wrong, and how it is noticed.
 
 ## The tiers
 
-| Tier                       | Blast radius                                                                     | Paths                                                                                                        | Merge on green CI alone?                                     |
-| -------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| **3 — Published artifact** | A wrong change ships signed bytes, a host that will not boot, or an agent that can reach past the deny list | `Containerfile`, `build_files/**`, the push/verify/sign steps of `.github/workflows/build.yml`, `cosign.pub`, `.claude/settings.json`, `.claude/hooks/**`, `.claude/risk-config.json`, `.github/rulesets/**`, `.github/policies/**` | **No.** Needs a human and stated evidence.                   |
-| **2 — Pipeline**           | A wrong change breaks or silently degrades the build, badges, or dependency pins | other parts of `.github/workflows/**`, `ci/**`, `renovate.json`                                              | No. Needs a human, but CI is meaningful evidence.            |
-| **1 — Load-bearing prose** | A wrong change misleads a human or an agent mid-incident                         | `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**`, `.github/prompts/**`, `.claude/**`                   | Yes, if the doc-path suite is green and a human has read it. |
-| **0 — Self-checking**      | A wrong change fails in front of the person who made it                          | `tests/**`, `.editorconfig`, `.shellcheckrc`, `.gitignore`                                                   | Yes.                                                         |
+| Tier                       | Blast radius                                                                                                | Paths                                                                                                                                                                                                                               | Merge on green CI alone?                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **3 — Published artifact** | A wrong change ships signed bytes, a host that will not boot, or an agent that can reach past the deny list | `Containerfile`, `build_files/**`, the push/verify/sign steps of `.github/workflows/build.yml`, `cosign.pub`, `.claude/settings.json`, `.claude/hooks/**`, `.claude/risk-config.json`, `.github/rulesets/**`, `.github/policies/**` | **No.** Needs the hive's reviewer and stated evidence, and the owner for the paths under [Who reviews](#who-reviews). |
+| **2 — Pipeline**           | A wrong change breaks or silently degrades the build, badges, or dependency pins                            | other parts of `.github/workflows/**`, `ci/**`, `renovate.json`                                                                                                                                                                     | No. Needs the hive's reviewer, but CI is meaningful evidence.                                                         |
+| **1 — Load-bearing prose** | A wrong change misleads a human or an agent mid-incident                                                    | `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**`, `.github/prompts/**`, `.claude/**`                                                                                                                                          | Yes, if the doc-path suite is green and the hive's reviewer has read it.                                              |
+| **0 — Self-checking**      | A wrong change fails in front of the person who made it                                                     | `tests/**`, `.editorconfig`, `.shellcheckrc`, `.gitignore`                                                                                                                                                                          | Yes.                                                                                                                  |
 
 When a change spans tiers, **it takes the highest tier it touches.** A pull
 request that edits `tests/` and one line of `build_files/` is Tier 3.
@@ -27,6 +27,23 @@ advisory, see the last section — and
 [`tests/test-risk-config.sh`](../tests/test-risk-config.sh) is what keeps the two
 equal: it fails when a tier, a glob or a merge answer differs, or when a glob
 matches no tracked file. Edit both in the same change.
+
+## Who reviews
+
+At every tier the reviewer is CI plus the hive's reviewer, not the owner. That
+includes `.github/workflows/**`, `.github/policies/**` and the tests that read
+them, `.claude/settings.json`, `.claude/hooks/**`, `.claude/commands/**`,
+`.claude/risk-config.json`, `AGENTS.md`, `CLAUDE.md`, lint and coverage
+configuration, and docs. Their tier is unchanged: it still sets the evidence a
+pull request has to state, and the hive's reviewer is who asks for it. The owner
+still reviews exactly these: a new permission, token scope or secret;
+`.github/rulesets/**`; `.github/CODEOWNERS`, if one is ever added; anything that
+reads, moves or uses a signing key, such as the push/verify/sign steps of
+`build.yml`; `LICENSE*`; and widening the agents' own boundary (a new allow
+rule in `.claude/settings.json`, a weaker `PreToolUse` gate, or a loosened
+check), as `AGENTS.md` and `docs/SECURITY-AI.md` say. Narrowing it is routine.
+
+Owner decision 2026-11-23, applied here 2026-12-11: routine changes merge on CI and the hive's review.
 
 ## Why Tier 1 is not the bottom
 
@@ -67,9 +84,10 @@ The difference from Tier 1 is what a wrong change does. A drifted document is
 read by a human who then acts on it; a widened allow rule or a weakened refusal
 is executed, unprompted, by the next agent that runs here — including the agent
 that proposed the change. That is the one edit a pull request cannot be reviewed
-by its own result, so it takes a human, the way signing does.
-[`docs/SECURITY-AI.md`](SECURITY-AI.md) lists it among the changes that need a
-human decision first.
+by its own result, so it takes stated evidence and a reviewer who reads the
+change itself, not only the green run: the owner when it widens the boundary,
+the hive's reviewer when it narrows it (see [Who reviews](#who-reviews)). [`docs/SECURITY-AI.md`](SECURITY-AI.md) says what
+an agent may change there and who reviews it.
 
 ## Why `.github/policies/**` is Tier 3
 
@@ -102,7 +120,7 @@ reason to classify it before something does, not a description of a hole.
 The test also makes the classification hold from the other side. This page is
 Tier 1, so a pull request that changes a tier's paths or merge answer here
 cannot pass without the matching edit to the JSON, which makes it a Tier 3 pull
-request that needs a human.
+request that needs the hive's reviewer and stated evidence.
 
 ## Evidence, by tier
 

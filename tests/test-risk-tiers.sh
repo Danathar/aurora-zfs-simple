@@ -603,7 +603,9 @@ fi
 # whitespace -- because a false positive here would make the suite lie about a
 # document whose whole job is to be trusted.
 
-expected_absent=('.github/renovate.json5')
+# .github/CODEOWNERS is named in "Who reviews" as a path the owner keeps; the
+# repository has none (docs/agent-boundaries.md says why), so it stays absent.
+expected_absent=('.github/renovate.json5' '.github/CODEOWNERS')
 
 is_expected_absent() {
     local candidate=$1 absent

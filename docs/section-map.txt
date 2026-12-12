@@ -282,6 +282,8 @@
 [docs/risk-tiers.md]
 ## The tiers
   joined: tests/test-risk-tiers.sh
+## Who reviews
+  prose: narrative: who reviews each tier, an owner decision; the hive's review settings live outside this checkout
 ## Why Tier 1 is not the bottom
   prose: narrative: why docs are not the safe tier here
 ## Why two files under `.claude/` are Tier 3
