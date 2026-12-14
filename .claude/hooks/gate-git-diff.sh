@@ -3553,7 +3553,7 @@ fi
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved=''
-  local eval_text rest_text rest_depth
+  local eval_text rest_text rest_depth eval_tick eval_subst
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -3621,7 +3621,11 @@ unlisted_program_refusal() {
   # .env` runs git outside any repository. The words eval is given are read
   # again with the rest of the string behind them, as the one command line
   # the shell runs, when that rest names a gated command. An eval that
-  # changes nothing leaves the rest reading as it did.
+  # changes nothing leaves the rest reading as it did. A backtick
+  # substitution among eval's words is read like the `$(` one: its output is
+  # the command line eval runs (eval, a backtick, `echo cd /tmp`, a backtick,
+  # then `; git diff -- x .env`), so it is a word eval's text is not spelled
+  # out in, and it is read as one.
   if [[ "${program}" == eval ]]; then
     eval_text=''
     for idx in "${indices[@]}"; do
@@ -3630,6 +3634,33 @@ unlisted_program_refusal() {
         eval_text+="${unquoted} "
       fi
     done
+    # Whether eval itself stands inside a backtick substitution, where the
+    # next backtick closes it, and whether it is given a substitution of its
+    # own, a backtick in its words before the command ends.
+    eval_tick=0
+    for ((pos = 0; pos < first; pos++)); do
+      [[ "${kinds[pos]}" == sep && "${words[pos]}" == '`' ]] && eval_tick=$((1 - eval_tick))
+    done
+    eval_subst=0
+    rest_depth=0
+    for ((pos = first + 1; pos < ${#words[@]}; pos++)); do
+      [[ "${kinds[pos]}" == sep ]] || continue
+      # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
+      case "${words[pos]}" in
+      '$(') ((rest_depth++)) ;;
+      '$)')
+        ((rest_depth == 0)) && break
+        ((rest_depth--))
+        ;;
+      '`')
+        ((rest_depth == 0)) || continue
+        ((eval_tick)) || eval_subst=1
+        break
+        ;;
+      *) ((rest_depth == 0)) && break ;;
+      esac
+    done
+    ((eval_subst)) && eval_text="\` ${eval_text}"
     rest_text=''
     rest_depth=0
     for ((pos = indices[-1] + 1; pos < ${#words[@]}; pos++)); do
@@ -3648,7 +3679,10 @@ unlisted_program_refusal() {
         ((rest_depth--))
         rest_text+=') '
         ;;
-      '`') break ;;
+      '`')
+        ((eval_tick)) && break # the substitution eval stands in ends here
+        rest_text+='` '
+        ;;
       *) rest_text+="${words[pos]} " ;;
       esac
     done
