@@ -263,8 +263,11 @@ the command name alone would have looked fine:
   `for` loop into such an `-i` or `-n` name is refused when its value names
   one; `read`, `mapfile` / `readarray`, `getopts` and `printf -v` into such a
   name are refused whatever the value. They are refused
-  wherever they stand, behind any wrapper. Removing another variable
-  (`unset FOO`) is unaffected.
+  wherever they stand, behind any wrapper. `eval` runs its words in the
+  current shell, so the hook reads them with the rest of the command: `eval
+  'HOME=/tmp'; git log -p` and `eval 'unset GIT_CONFIG_COUNT'; git log -p` are
+  refused like the typed forms. A harmless `eval` (`eval 'echo hi'; git log
+  -1`) is unaffected. Removing another variable (`unset FOO`) is unaffected.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`
@@ -363,7 +366,10 @@ the command name alone would have looked fine:
   git stays on this checkout's configuration; `diff` is still refused. A
   program that starts its command in a folder of its own (`systemd-run`,
   `bwrap`, `nsenter`, `flatpak-spawn`) counts as such a move for whatever it
-  runs. Run `cd` back to the checkout as a command of its own.
+  runs. `eval` runs its words in the current shell, so `eval 'cd /tmp'; git
+  diff` moves the session the same way and is refused like the typed `cd`; a
+  harmless `eval` (`eval 'echo hi'; git log -1`) is unaffected. Run `cd` back
+  to the checkout as a command of its own.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the

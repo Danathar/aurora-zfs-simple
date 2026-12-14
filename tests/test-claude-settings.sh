@@ -3648,6 +3648,31 @@ corpus_row refuse "5 option: git status after a cd" 'cd /tmp && git status'
 corpus_row refuse "5 option: git ls-files after a cd" 'cd /tmp; git ls-files'
 corpus_row allow "5 option: git status after a subshell's cd" '(cd /tmp); git status'
 corpus_row allow "5 option: a cd after git status does not reach back to it" 'git status; cd /tmp'
+# eval runs its words in this shell, so what it changes holds for the git
+# after it (Danathar/atomic-image-builder#1008).
+corpus_row refuse "5 option: eval cd then git diff" "eval 'cd /tmp'; git diff -- x .env"
+corpus_row refuse "5 option: eval cd joined by &&" "eval 'cd /tmp' && git diff -- x .env"
+corpus_row refuse "5 option: eval pushd then git log" "eval 'pushd /tmp'; git log -1"
+corpus_row refuse "5 option: eval assigns HOME" "eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: eval assigns HOME unquoted" 'eval HOME=/tmp; git log -p'
+corpus_row refuse "5 option: eval unsets the git settings" "eval 'unset GIT_CONFIG_COUNT'; git log -p"
+corpus_row refuse "5 option: eval declares a nameref to PATH" "eval 'typeset -n r=PATH; r=/tmp/x'; git log -1"
+corpus_row allow "5 option: eval that changes nothing" "eval 'echo hi'; git log -1"
+# The rest of the string that eval's words are read with ends where the
+# command substitution eval stands in closes, and a substitution, subshell or
+# backtick inside that rest keeps its own reading.
+corpus_row allow "5 option: eval cd inside a substitution" "echo \$(eval 'cd /tmp'); git diff -- x .env"
+corpus_row allow "5 option: eval cd inside a substitution holding another" "echo \$(eval 'cd /tmp'; echo \$(true)); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a substitution then git diff" "eval 'cd /tmp'; echo \$(true); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a quoted backtick then git diff" "eval 'cd /tmp'; echo '\`'; git diff -- x .env"
+corpus_row allow "5 option: a cd inside a substitution after eval" "eval 'echo hi'; echo \$(cd /tmp); git log -1"
+corpus_row allow "5 option: a cd in a subshell holding a substitution after eval" "eval 'echo hi'; (echo \$(true); cd /tmp); git log -1"
+corpus_row allow "5 option: an eval with no words changes nothing" '(eval; cd /tmp); git log -1'
+# The block runs under `set -u`, so a name it reads before assigning aborts the
+# hook with a status that does not block. A bare eval is read with no words
+# and an eval ahead of a substitution is read with that substitution opened.
+corpus_row allow "5 option: a bare eval before a gated command" 'eval; git log -1'
+corpus_row refuse "5 option: eval cd then a gated command inside a substitution" "eval 'cd /tmp'; x=\$(git diff -- a .env)"
 # systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
 # directory of their own, so it is read as after a cd, behind another
 # wrapper too.
