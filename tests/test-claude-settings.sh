@@ -3673,6 +3673,24 @@ corpus_row allow "5 option: an eval with no words changes nothing" '(eval; cd /t
 # and an eval ahead of a substitution is read with that substitution opened.
 corpus_row allow "5 option: a bare eval before a gated command" 'eval; git log -1'
 corpus_row refuse "5 option: eval cd then a gated command inside a substitution" "eval 'cd /tmp'; x=\$(git diff -- a .env)"
+# A backtick substitution among eval's words is read like the `$(` one: its
+# output is the command line eval runs, so the gated command after it is
+# refused, and an eval that stands inside a backtick substitution still ends
+# where that substitution does.
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick cd then git diff" 'eval `echo cd /tmp`; git diff -- x .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick HOME assignment then git log" 'eval `echo HOME=/tmp`; git log -p'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a backtick joined by &&" 'eval `echo cd /tmp` && git status'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval with a backtick between its words" 'eval foo `echo cd /tmp` bar; git log -1'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row refuse "5 option: eval of a substitution then git diff" 'eval $(echo cd /tmp); git diff -- x .env'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: eval of a backtick with no gated command after it" 'eval `echo hi`'
+# shellcheck disable=SC2016 # the spelling is handed to the hook, not run here
+corpus_row allow "5 option: a backtick after an eval that changes nothing" "eval 'echo hi'; echo \`true\`; git log -1"
 # systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
 # directory of their own, so it is read as after a cd, behind another
 # wrapper too.
