@@ -259,7 +259,7 @@
 # the end of this file).
 #
 # What it still cannot see, stated rather than implied: a command that hides a
-# git invocation where no word of this string spells it (`eval`, a file a
+# git invocation where no word of this string spells it (a file a
 # program reads its command from, a name built at runtime behind a program,
 # `setarch x86_64 $G diff ...`), one that changes
 # directory out of the repository first, and anything a command reads or writes
@@ -994,8 +994,8 @@ end_word
 # sees as words, so any `-S`, clustered (`-iS`) or long, after `env` is
 # refused outright. `sh -c '...'`, `script -qc '...'` and the like are read
 # at the end of this file, where a string a program hands to a shell is read
-# as a command line of its own (see `unlisted_program_refusal`); `eval`
-# remains an interpreter the header says this hook does not see behind.
+# as a command line of its own (see `unlisted_program_refusal`), and so is
+# the string `eval` is given, read with the commands after it.
 #
 # The cost is a backtick assignment (`X=\`date\``): the split ends the word
 # `X=` at the backtick, and the backtick then opens in command position. The
@@ -3553,6 +3553,7 @@ fi
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved=''
+  local eval_text rest_text rest_depth
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -3613,6 +3614,47 @@ unlisted_program_refusal() {
         break
       fi
     done
+  fi
+  # `eval` runs its words as a command line in this shell, so a directory
+  # change or an assignment of HOME, PATH or the git settings variables it
+  # makes holds for every command after it: `eval 'cd /tmp'; git diff -- x
+  # .env` runs git outside any repository. The words eval is given are read
+  # again with the rest of the string behind them, as the one command line
+  # the shell runs, when that rest names a gated command. An eval that
+  # changes nothing leaves the rest reading as it did.
+  if [[ "${program}" == eval ]]; then
+    eval_text=''
+    for idx in "${indices[@]}"; do
+      if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
+        unquote_word "${raw_words[idx]}"
+        eval_text+="${unquoted} "
+      fi
+    done
+    rest_text=''
+    rest_depth=0
+    for ((pos = indices[-1] + 1; pos < ${#words[@]}; pos++)); do
+      if [[ "${kinds[pos]}" != sep ]]; then
+        rest_text+="${redirects[pos]}${raw_words[pos]} "
+        continue
+      fi
+      # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
+      case "${words[pos]}" in
+      '$(')
+        ((rest_depth++))
+        rest_text+='$( '
+        ;;
+      '$)')
+        ((rest_depth == 0)) && break # the substitution eval stands in ends here
+        ((rest_depth--))
+        rest_text+=') '
+        ;;
+      '`') break ;;
+      *) rest_text+="${words[pos]} " ;;
+      esac
+    done
+    if [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
+      refuse_if_refused_alone "${program}" "${eval_text}${rest_text% }"
+    fi
   fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do
     idx=${indices[pos]}

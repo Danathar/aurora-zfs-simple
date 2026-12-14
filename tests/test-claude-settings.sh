@@ -3648,6 +3648,16 @@ corpus_row refuse "5 option: git status after a cd" 'cd /tmp && git status'
 corpus_row refuse "5 option: git ls-files after a cd" 'cd /tmp; git ls-files'
 corpus_row allow "5 option: git status after a subshell's cd" '(cd /tmp); git status'
 corpus_row allow "5 option: a cd after git status does not reach back to it" 'git status; cd /tmp'
+# eval runs its words in this shell, so what it changes holds for the git
+# after it (Danathar/atomic-image-builder#1008).
+corpus_row refuse "5 option: eval cd then git diff" "eval 'cd /tmp'; git diff -- x .env"
+corpus_row refuse "5 option: eval cd joined by &&" "eval 'cd /tmp' && git diff -- x .env"
+corpus_row refuse "5 option: eval pushd then git log" "eval 'pushd /tmp'; git log -1"
+corpus_row refuse "5 option: eval assigns HOME" "eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: eval assigns HOME unquoted" 'eval HOME=/tmp; git log -p'
+corpus_row refuse "5 option: eval unsets the git settings" "eval 'unset GIT_CONFIG_COUNT'; git log -p"
+corpus_row refuse "5 option: eval declares a nameref to PATH" "eval 'typeset -n r=PATH; r=/tmp/x'; git log -1"
+corpus_row allow "5 option: eval that changes nothing" "eval 'echo hi'; git log -1"
 # systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
 # directory of their own, so it is read as after a cd, behind another
 # wrapper too.
