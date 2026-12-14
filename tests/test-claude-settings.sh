@@ -3658,6 +3658,16 @@ corpus_row refuse "5 option: eval assigns HOME unquoted" 'eval HOME=/tmp; git lo
 corpus_row refuse "5 option: eval unsets the git settings" "eval 'unset GIT_CONFIG_COUNT'; git log -p"
 corpus_row refuse "5 option: eval declares a nameref to PATH" "eval 'typeset -n r=PATH; r=/tmp/x'; git log -1"
 corpus_row allow "5 option: eval that changes nothing" "eval 'echo hi'; git log -1"
+# The rest of the string that eval's words are read with ends where the
+# command substitution eval stands in closes, and a substitution, subshell or
+# backtick inside that rest keeps its own reading.
+corpus_row allow "5 option: eval cd inside a substitution" "echo \$(eval 'cd /tmp'); git diff -- x .env"
+corpus_row allow "5 option: eval cd inside a substitution holding another" "echo \$(eval 'cd /tmp'; echo \$(true)); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a substitution then git diff" "eval 'cd /tmp'; echo \$(true); git diff -- x .env"
+corpus_row refuse "5 option: eval cd then a quoted backtick then git diff" "eval 'cd /tmp'; echo '\`'; git diff -- x .env"
+corpus_row allow "5 option: a cd inside a substitution after eval" "eval 'echo hi'; echo \$(cd /tmp); git log -1"
+corpus_row allow "5 option: a cd in a subshell holding a substitution after eval" "eval 'echo hi'; (echo \$(true); cd /tmp); git log -1"
+corpus_row allow "5 option: an eval with no words changes nothing" '(eval; cd /tmp); git log -1'
 # systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
 # directory of their own, so it is read as after a cd, behind another
 # wrapper too.

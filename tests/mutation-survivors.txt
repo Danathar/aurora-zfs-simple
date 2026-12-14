@@ -61,3 +61,9 @@
 # `cd / && cmd` refuse (#572).
 .claude/hooks/gate-git-diff.sh	&&	moved="cd ${raw_words[pos + 1]} && " # a later move still replaces it with `cd /`
 .claude/hooks/gate-git-diff.sh	&&	moved='cd / && ' # the worst case: outside any repository
+#
+# The eval block of unlisted_program_refusal assigns eval_text, rest_text and
+# rest_depth before it reads any of them, and no other line of the hook reads
+# those names, so without the `local` line they only outlive the call; no
+# value any line reads changes.
+.claude/hooks/gate-git-diff.sh	delete	local eval_text rest_text rest_depth
