@@ -62,16 +62,12 @@
 .claude/hooks/gate-git-diff.sh	&&	moved="cd ${raw_words[pos + 1]} && " # a later move still replaces it with `cd /`
 .claude/hooks/gate-git-diff.sh	&&	moved='cd / && ' # the worst case: outside any repository
 #
-# The eval block of unlisted_program_refusal runs once per call, and the
-# `local eval_text rest_text rest_depth` line starts each of those names unset
-# in every call, whatever the environment or an outer call holds. `+=` on an
-# unset name appends to an empty string and `((rest_depth++))` and
-# `((rest_depth == 0))` read an unset name as 0, so the block reads the same
-# with or without the line that starts each name empty or at 0 (`eval_text=''`
-# and `rest_depth=0`). Conversely the block assigns all three names before it
-# reads any of them, and no other line of the hook reads them, so without the
-# `local` line they only outlive the call. No single edit changes a value any
-# line reads.
+# The eval block of unlisted_program_refusal runs under `set -u`, so a name it
+# reads before assigning aborts the hook with a status that does not block. An
+# unset name does not read as empty or 0 there: `eval_text=''` and
+# `rest_depth=0` are not listed because tests/test-claude-settings.sh has rows
+# that fail without them (a bare `eval`, and an eval ahead of a `$(...)`). The
+# `local` line below is listed because the block assigns all three names
+# before it reads any of them and no other line of the hook reads them, so
+# without it they only outlive the call; no value any line reads changes.
 .claude/hooks/gate-git-diff.sh	delete	local eval_text rest_text rest_depth
-.claude/hooks/gate-git-diff.sh	delete	eval_text=''
-.claude/hooks/gate-git-diff.sh	delete	rest_depth=0

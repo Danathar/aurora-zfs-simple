@@ -3668,6 +3668,11 @@ corpus_row refuse "5 option: eval cd then a quoted backtick then git diff" "eval
 corpus_row allow "5 option: a cd inside a substitution after eval" "eval 'echo hi'; echo \$(cd /tmp); git log -1"
 corpus_row allow "5 option: a cd in a subshell holding a substitution after eval" "eval 'echo hi'; (echo \$(true); cd /tmp); git log -1"
 corpus_row allow "5 option: an eval with no words changes nothing" '(eval; cd /tmp); git log -1'
+# The block runs under `set -u`, so a name it reads before assigning aborts the
+# hook with a status that does not block. A bare eval is read with no words
+# and an eval ahead of a substitution is read with that substitution opened.
+corpus_row allow "5 option: a bare eval before a gated command" 'eval; git log -1'
+corpus_row refuse "5 option: eval cd then a gated command inside a substitution" "eval 'cd /tmp'; x=\$(git diff -- a .env)"
 # systemd-run, bwrap, nsenter and flatpak-spawn start their command in a
 # directory of their own, so it is read as after a cd, behind another
 # wrapper too.
