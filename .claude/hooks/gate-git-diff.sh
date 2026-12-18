@@ -2416,11 +2416,21 @@ check_gated_command
 # refused. A here-document body is text, so a `}` or `fi` line in one closes
 # nothing.
 #
+# A redirection on a call of a shell function reaches the function's body the
+# same way: bash applies it to every command the body runs, so `f() { git diff
+# HEAD; }; f >.env` writes the diff into .env and `f() { git log --stdin; }; f
+# <.env` feeds git the file (#605). So the group that is a function's body
+# (after `NAME()` or `function NAME`) keeps that name, and once it closes
+# having run git or a gated prefix, a later call of the name, where a command
+# name stands, is read as that group closing again: the redirections after the
+# call are held to the rule the body's commands would apply, and a group the
+# call stands in is marked as the body's commands mark it (`{ f; } >.env`).
+#
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&FILE, <>) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding git or an allow-listed command, and bash applies a redirection written there to every command inside the group, so the shell opens the file for writing before that command runs: `{ git diff HEAD; } >cosign.pub` truncates the trust anchor exactly as the refused `git diff HEAD >cosign.pub` does, with braces around it. Bypass and auto modes prompt for nothing, so the group is held to the rule its command is. These commands print to stdout; read that, or pipe it. Descriptor forms (2>&1, >&2, >&-) and a redirection after a group with no checked command in it are not affected.'
+GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&FILE, <>) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding git or an allow-listed command, and bash applies a redirection written there to every command inside the group, so the shell opens the file for writing before that command runs: `{ git diff HEAD; } >cosign.pub` truncates the trust anchor exactly as the refused `git diff HEAD >cosign.pub` does, with braces around it. A call of a shell function whose body holds such a command is the same group: `f() { git diff HEAD; }; f >cosign.pub` writes the diff there too. Bypass and auto modes prompt for nothing, so the group is held to the rule its command is. These commands print to stdout; read that, or pipe it. Descriptor forms (2>&1, >&2, >&-) and a redirection after a group with no checked command in it are not affected.'
 
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, and bash hands that file to every command inside the group on standard input, so git reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` prints the first line of the file as a bad revision, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
+GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, and bash hands that file to every command inside the group on standard input, so git reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` prints the first line of the file as a bad revision, past the Read(...) deny rules in .claude/settings.json. A call of a shell function whose body holds a git command is the same group: `f() { git log --stdin; }; f <.env` feeds git the file too. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
 
 group_kinds=()  # per open group: `{`, `for{` (a for ((...)) body's brace), `(`, if, for, while, until, select, case, or `$` for a substitution
 group_starts=() # the entry that opened it
@@ -2430,6 +2440,10 @@ case_states=()  # for a case: head before its `in`, pattern where a pattern stan
 closed_kind=''  # the group pop_group ended, and what ran inside it
 closed_writes=0
 closed_reads=0
+fn_def_name=''    # a function's name, until the group that is its body opens
+fn_body_names=()  # per entry that opened a group: the function it is the body of, or ''
+fn_writes=' '     # the functions whose body ran git or a gated prefix, space-separated
+fn_reads=' '      # those of them whose body ran git
 
 push_group() {
   group_kinds+=("$1")
@@ -2437,6 +2451,8 @@ push_group() {
   group_writes+=(0)
   group_reads+=(0)
   case_states+=(head)
+  fn_body_names[$2]="${fn_def_name}"
+  fn_def_name=''
 }
 
 # Ends the innermost open group whose kind is one of the space-separated
@@ -2452,6 +2468,11 @@ pop_group() {
     closed_kind="${group_kinds[p]}"
     closed_writes="${group_writes[p]}"
     closed_reads="${group_reads[p]}"
+    # A function's body: a later call of the name runs what ran here.
+    if [[ -n "${fn_body_names[group_starts[p]]}" ]] && ((closed_writes)); then
+      fn_writes+="${fn_body_names[group_starts[p]]} "
+      ((closed_reads)) && fn_reads+="${fn_body_names[group_starts[p]]} "
+    fi
     while ((${#group_kinds[@]} > p)); do
       unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
     done
@@ -2542,6 +2563,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
           # `name()`: the function's compound body follows.
           closed_kind=''
           group_command=1
+          fn_def_name="${words[idx - 2]}"
         fi
       elif [[ "${top_kind}" == case ]]; then
         case_states[top]=body # the `)` that ends a clause's pattern
@@ -2577,6 +2599,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   elif ((group_function)); then
     group_function=0
     group_command=1
+    fn_def_name="${words[idx]}"
   elif ((group_command)); then
     case "${raw}" in
     '{')
@@ -2630,6 +2653,17 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ;;
     *)
       [[ "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || group_command=0
+      # A call of a function whose body ran git or a gated prefix (#605).
+      if [[ "${fn_writes}" == *" ${words[idx]} "* ]]; then
+        closed_kind=call
+        closed_writes=1
+        closed_reads=0
+        [[ "${fn_reads}" == *" ${words[idx]} "* ]] && closed_reads=1
+        for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+          group_writes[g]=1
+          ((closed_reads)) && group_reads[g]=1
+        done
+      fi
       ;;
     esac
   fi

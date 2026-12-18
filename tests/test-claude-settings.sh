@@ -2303,6 +2303,48 @@ git log -1"; do
         "0" "${PRE_STATUS}"
 done
 
+# 9e-call. a redirection on a call of a shell function (#605). Bash applies it
+# to every command the function's body runs, so a call of a function whose
+# body runs git is read as that body's group closing again. The `{ echo; }`
+# row leaves a group with nothing checked in it as the last one closed before
+# the call, so the call has to say on its own that it writes.
+for called in "f() { git diff HEAD; }; f >.env" \
+    "function f { git diff HEAD; }; f >.env" \
+    "function f() { git diff HEAD; }; f >cosign.pub" \
+    "f() ( git diff HEAD ); f >.env" \
+    "f() { git diff HEAD; }; f HEAD~1 >>.env" \
+    "f() { git diff HEAD; }; { echo; }; f >.env" \
+    "f() { git diff HEAD; }; { f; } >.env" \
+    "f() { podman images; }; f >cosign.pub"; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "an output redirection on a call of a function that runs a checked command is refused: ${called}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the call: ${called}" "${PRE_ERR}" "A call of a shell function whose body holds such a command"
+done
+for called in "f() { git log --stdin; }; f <.env" \
+    "function f { git log --stdin; }; f <.env" \
+    "f() { git log --stdin; }; ( f ) <.env"; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "an input redirection on a call of a function that runs git is refused: ${called}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the call: ${called}" "${PRE_ERR}" "A call of a shell function whose body holds a git command"
+done
+# What the call reading must leave alone: a function with nothing checked in
+# it, a call with no redirection or a descriptor form, a /dev/null stdin, and
+# a file fed to a function whose body runs only a gated prefix that reads no
+# stdin (after a git function's body closed last). A function defined right
+# after a checked group is not that group's name.
+for called in "f() { echo hi; }; f >out" \
+    "f() { git diff HEAD; }; f" \
+    "f() { git diff HEAD; }; f 2>&1" \
+    "f() { git log --stdin; }; f </dev/null" \
+    "f() { echo hi; }; ( git diff HEAD ); f >out" \
+    "f() { podman images; }; g() { git log -1; }; f <.env"; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "a call of a function that opens no file for a checked command is allowed: ${called}" \
+        "0" "${PRE_STATUS}"
+done
+
 # 9e-exec. an exec that opens a file for the shell itself (#603). Every later
 # command of the string inherits it, git included.
 for execd in "exec <.env; git log --stdin" \
