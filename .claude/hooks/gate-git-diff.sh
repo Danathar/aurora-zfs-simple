@@ -1836,14 +1836,11 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
       ((call_seen && call_reads)) && refuse "${GIT_STDIN_MSG}"
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
       if [[ "${call_word}" == '(' || "${call_word}" == '$(' ]]; then
+        # The state the outer command had is kept for the `)`; the reset every
+        # other separator ends with then gives the inside a clean start.
         call_stack+=("${call_seen} ${call_writes} ${call_reads} ${call_any}")
         call_any=0
-        call_seen=0
-        call_writes=0
-        call_reads=0
-        continue
-      fi
-      if [[ "${call_word}" == ')' || "${call_word}" == '$)' ]] && ((${#call_stack[@]})); then
+      elif [[ "${call_word}" == ')' || "${call_word}" == '$)' ]] && ((${#call_stack[@]})); then
         call_inner=${call_any}
         read -r call_seen call_writes call_reads call_any <<<"${call_stack[-1]}"
         unset 'call_stack[-1]'

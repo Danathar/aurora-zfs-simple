@@ -1717,7 +1717,11 @@ for called in 'f() { git diff HEAD; }; f >.env' \
     'f() { git diff HEAD; }; { echo; f; } >.env' \
     'f() { git diff HEAD; }; { { f; }; echo; } >.env' \
     'f() { git diff HEAD; }; { { echo; }; f; } >.env' \
-    'f() { git diff HEAD; }; echo $(f >.env)'; do
+    'f() { git diff HEAD; }; echo $(f >.env)' \
+    'f() { git diff HEAD; }; f `echo` >.env' \
+    'f() ( git diff HEAD ) >.env; f' \
+    'function f { git diff HEAD; }; case x in x) f >out ;; esac' \
+    'f() ( git diff HEAD ); }; f >out'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1762,7 +1766,17 @@ for calledok in 'f() { echo hi; }; f >out' \
     'f() { git diff HEAD; }; { f; } && echo x >out' \
     'f() { git diff HEAD; }; { echo hi; }; f; echo x >out' \
     'f() { git diff HEAD; }; echo } >out; f' \
-    'f() { git diff HEAD; }; f | cat >out'; do
+    'f() { git diff HEAD; }; f | cat >out' \
+    'f() { git diff HEAD; }; f; ( echo hi ) >out' \
+    'f() { git diff HEAD; }; { f; }; } >out' \
+    'f() { git diff HEAD; }; { f; echo ";" } >out' \
+    'f() { git diff HEAD; }; case x in x) echo y >out ;; esac' \
+    'f() { git log --stdin; }; <.env echo hi; f' \
+    'f() { echo hi; }; f >out; echo hi >git' \
+    'git status; echo function f; f >out' \
+    'git log -1; echo foo; foo >out' \
+    'git log -1; ls; ls >out' \
+    'git status; f() ( echo hi >out )'; do
     run_pre "$(pre_payload_for "${calledok}")"
     assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
         "0" "${PRE_STATUS}"
