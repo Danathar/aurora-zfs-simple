@@ -339,7 +339,12 @@ the command name alone would have looked fine:
   takes revisions from standard input and prints the first line that is not a
   revision back in its error, and `bash -n - < FILE` prints the offending
   line the same way — both past the `Read(...)` deny rules for a file never
-  named on the command line.
+  named on the command line. The same read written after the `}`, `)`, `fi`,
+  `done` or `esac` that ends a group around git (`( git log --stdin ) < FILE`)
+  is held to the same test, and an `exec < FILE` that hands the file to every
+  later command of a string that runs git (`exec < FILE; git log --stdin`) is
+  refused outright. An output redirection after such a group, or on an `exec`
+  in such a string, is refused as the same write on git itself is.
 - **a gh filter reading the environment.** gh evaluates `--jq` (`-q`) with
   gojq, whose `env` builtin is the whole process environment, so
   `gh pr view 1 --json number --jq env` prints `GH_TOKEN` and every other

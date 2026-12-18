@@ -543,6 +543,9 @@ words=()
 kinds=()
 redirects=() # the operator, for a `target`; empty for anything else
 array_opens=() # 1 at the `(` of an array assignment (`x=(...)`)
+body_flags=()  # per entry: 1 for a word of a here-document body, which is text
+sep_offsets=() # per entry: where a separator stands in the string; -1 for a word
+in_body=0      # the character being read is inside a body, its closing newline too
 raw_word=''
 raw_quote=''
 raw_escaped=0
@@ -640,6 +643,8 @@ push_word() {
   words+=("${raw_word//[\'\"\\]/}")
   kinds+=("$1")
   redirects+=("${2-}")
+  body_flags+=("${in_body}")
+  sep_offsets+=(-1)
   raw_word=''
 }
 end_word() {
@@ -673,6 +678,8 @@ push_sep() {
   words+=("$1")
   kinds+=(sep)
   redirects+=('')
+  body_flags+=($((heredoc_end >= 0)))
+  sep_offsets+=("${i}")
   redirect_pending=0
   redirect_op=''
   heredoc_await=0
@@ -758,6 +765,7 @@ open_heredocs() {
 for ((i = 0; i < ${#command_string}; i++)); do
   ch="${command_string:i:1}"
   next="${command_string:i+1:1}"
+  in_body=$((heredoc_end >= 0))
   if ((i == heredoc_end)); then
     raw_quote=''
     extglob_depth=0
@@ -1109,6 +1117,29 @@ xargs_short_options() {
   done
   return 0
 }
+# Whether the entry after the `coproc` at $1 is the NAME bash gives the
+# coprocess rather than its command: an identifier typed without quotes that
+# is not a reserved word, followed by what opens a compound command (`{`, a
+# subshell's `(`, `[[`, or `if`, `for`, `while`, `until`, `select`, `case`).
+# The same reading as atomic-image-builder's coproc_name() (#1023 there).
+coproc_name_is_next() {
+  local at=$(($1 + 1))
+  ((at + 1 < ${#words[@]})) || return 1
+  [[ "${kinds[at]}" == word && "${raw_words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1
+  case "${raw_words[at]}" in
+  if | then | else | elif | fi | do | done | while | until | for | select | case | 'esac' | in | function | time | coproc) return 1 ;;
+  *) ;;
+  esac
+  if [[ "${kinds[at + 1]}" == sep ]]; then
+    [[ "${words[at + 1]}" == '(' ]]
+    return
+  fi
+  case "${raw_words[at + 1]}" in
+  '{' | '[[' | if | for | while | until | select | case) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
 command_word_pending=1 # the next word of this command may be its name
 after_time=0           # the last name-position word was `time`, whose -p may follow
 after_wrapper=0        # a wrapper ran: every remaining word may be the name
@@ -1126,6 +1157,8 @@ worktree_moved=0       # a name above has moved it, for the scans that follow
 wrapper_name=''
 in_backtick=0
 name_stack=() # the outer command's state, while a `$(...)` is being read
+function_name_next=0 # `function` was just read: the next word is the definition's name
+coproc_name_at=-1    # the entry coproc_name_is_next found to be a coprocess's NAME
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   case "${kinds[idx]}" in
   sep)
@@ -1162,6 +1195,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ((command_word_pending)) && refuse "${CMD_MSG}"
       in_backtick=1
     fi
+    function_name_next=0
     if ((${array_opens[idx]:-0})); then
       command_word_pending=0
       continue
@@ -1180,6 +1214,25 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   ((command_word_pending)) || continue
   raw_word="${raw_words[idx]}"
   word="${words[idx]}"
+  # `function NAME { body; }`: the keyword and the name are the definition's,
+  # and the body's first word is a command position, as after `f() {`. Read
+  # as a command called `function`, the header hid every name in the body,
+  # so `function f { cd /tmp; }; f; git diff -- x .env` moved the directory
+  # unseen while the `f() { cd /tmp; }` spelling was refused (#603).
+  if ((function_name_next)); then
+    function_name_next=0
+    continue
+  fi
+  if [[ "${raw_word}" == function ]] && ((after_wrapper == 0)); then
+    function_name_next=1
+    continue
+  fi
+  # `coproc NAME { git diff HEAD; }`: bash reads a NAME after coproc only in
+  # front of a compound command, and that NAME is the coprocess's, not a
+  # command, so the group's first word is still where a name stands (#603).
+  if ((idx == coproc_name_at)); then
+    continue
+  fi
   # xargs's own options and their values, read so that the command xargs
   # runs is known: it is the first word after them, and the words after it
   # are that command's arguments rather than names -- `git ls-files | xargs
@@ -1250,8 +1303,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     after_time=1 # `time -p CMD`: the option is time's, not the name
     continue
     ;;
-  '{' | '}' | '!' | if | then | else | elif | fi | do | done | while | until | coproc)
+  '{' | '}' | '!' | if | then | else | elif | fi | do | done | while | until)
     continue # a keyword; the name is still to come
+    ;;
+  coproc)
+    coproc_name_at=-1
+    coproc_name_is_next "${idx}" && coproc_name_at=$((idx + 1))
+    continue
     ;;
   *) ;;
   esac
@@ -1928,6 +1986,8 @@ cmd_stack=()  # the outer command's state, while a `$(...)` is being read
 cmd_stack_subst=() # per cmd_stack entry: 1 opened by a substitution, 0 by an extglob pattern
 export_idx=-1 # the first word at which an export-family command arms a variable
 gate_idx=-1   # the last word at which a gated command or git is running
+gated_words=() # 1 at each word of git or a gated prefix, from its name on
+git_words=()   # 1 at each word of a git command, from its name on
 reset_command
 # Each scan sets this latch as it reaches the `cd` rather than reading a value
 # left by the scan before it, so a `cd` written *after* the command it cannot
@@ -2156,6 +2216,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # covers. Compared against the first exported assignment below, so that an
   # export written *after* the command it cannot reach is left alone.
   ((cmd_gated || cmd_git)) && gate_idx=${idx}
+  # The same words, kept per entry for the grouped-redirection scan below:
+  # a redirection written after a group is held to the rule of the commands
+  # inside it. Git is held to both rules, a gated prefix to the write rule.
+  ((cmd_gated || cmd_git)) && gated_words[idx]=1
+  ((cmd_git)) && git_words[idx]=1
   # podman's profile-writing globals, checked at each word rather than at the
   # prefix because they stand after the subcommand `podman ps`/`images`/
   # `inspect` the allow row matches (`podman images --cpu-profile cosign.pub`).
@@ -2325,6 +2390,384 @@ check_gated_command
 # command it arms, and only then does it reach it.
 ((export_idx >= 0 && gate_idx > export_idx)) && refuse "${EXPORT_ENV_MSG}"
 
+# A redirection written after a compound command. Bash applies a redirection
+# written after the `}` of a brace group, the `)` of a subshell, or the `fi`,
+# `done` or `esac` that ends an if, a loop or a case to every command inside
+# it, so `{ git diff HEAD; } >.env` truncates the file before git starts and
+# `( git log --stdin ) <.env` prints its first line, exactly as the refused
+# `git diff HEAD >.env` and `git log --stdin <.env` do. The scans above end
+# at the `;` inside the group and never see the redirection, which stands in
+# a command of its own with no git in it (#603; atomic-image-builder's
+# grouped_redirection(), #1020 and #1023 there, is the reading ported here).
+#
+# So the groups open at each entry are kept on a stack, each marked once git
+# or an allow-listed prefix runs inside it (`gated_words`, `git_words`, from
+# the scan above), and at the word that closes one the redirections up to
+# the next separator are read with the rule the commands inside would apply:
+# a write for git and every gated prefix (`redirection_writes_a_path`), and
+# for git the read `GIT_STDIN_MSG` describes (`redirection_reads_a_denied_path`).
+# A `$(...)`, `<(...)` or `>(...)` and an array's `NAME=(...)` are kept on the
+# stack so their `)` closes no group, and a substitution inside a group marks
+# the group too, since the group's streams are its streams. A reserved word
+# counts only where a command name stands and typed without quotes, as bash
+# reads it; a case pattern's `)`, and its optional leading `(`, open and close
+# nothing. A NAME after `coproc` is stepped over (`coproc NAME { ...; } >.env`).
+# `2>&1` and a redirection after a group with no gated command in it are not
+# refused. A here-document body is text, so a `}` or `fi` line in one closes
+# nothing.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&FILE, <>) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding git or an allow-listed command, and bash applies a redirection written there to every command inside the group, so the shell opens the file for writing before that command runs: `{ git diff HEAD; } >cosign.pub` truncates the trust anchor exactly as the refused `git diff HEAD >cosign.pub` does, with braces around it. Bypass and auto modes prompt for nothing, so the group is held to the rule its command is. These commands print to stdout; read that, or pipe it. Descriptor forms (2>&1, >&2, >&-) and a redirection after a group with no checked command in it are not affected.'
+
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, and bash hands that file to every command inside the group on standard input, so git reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` prints the first line of the file as a bad revision, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
+
+group_kinds=()  # per open group: `{`, `for{` (a for ((...)) body's brace), `(`, if, for, while, until, select, case, or `$` for a substitution
+group_starts=() # the entry that opened it
+group_writes=() # 1 once git or a gated prefix runs inside it
+group_reads=()  # 1 once git runs inside it
+case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
+closed_kind=''  # the group pop_group ended, and what ran inside it
+closed_writes=0
+closed_reads=0
+
+push_group() {
+  group_kinds+=("$1")
+  group_starts+=("$2")
+  group_writes+=(0)
+  group_reads+=(0)
+  case_states+=(head)
+}
+
+# Ends the innermost open group whose kind is one of the space-separated
+# kinds in $1, and every group opened inside it, and keeps what it was in
+# `closed_kind`, `closed_writes` and `closed_reads`. A closer with no such
+# group open ends nothing: bash runs nothing for that syntax error, and
+# the groups around it are kept as bash would read the rest.
+pop_group() {
+  local p
+  closed_kind=''
+  for ((p = ${#group_kinds[@]} - 1; p >= 0; p--)); do
+    [[ " $1 " == *" ${group_kinds[p]} "* ]] || continue
+    closed_kind="${group_kinds[p]}"
+    closed_writes="${group_writes[p]}"
+    closed_reads="${group_reads[p]}"
+    while ((${#group_kinds[@]} > p)); do
+      unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
+    done
+    return 0
+  done
+  return 1
+}
+
+group_command=1  # the next word stands where a command name does
+group_function=0 # `function` was just read: the next word is the definition's name
+group_time=0     # the word just read is `time`, or its `-p`
+for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
+for ((idx = 0; idx < ${#words[@]}; idx++)); do
+  after_group_time=${group_time}
+  group_time=0
+  was_for_brace_pending=${for_brace_pending}
+  [[ "${kinds[idx]}" == word ]] && for_brace_pending=0
+  if ((${gated_words[idx]:-0})); then
+    for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+      group_writes[g]=1
+      ((${git_words[idx]:-0})) && group_reads[g]=1
+    done
+  fi
+  # A body line is text to bash: a `}` or `fi` in one closes nothing, and a
+  # redirection in one is no redirection of the group.
+  ((${body_flags[idx]:-0})) && continue
+  closed_kind=''
+  top=$((${#group_kinds[@]} - 1))
+  top_kind=''
+  top_state=''
+  if ((top >= 0)); then
+    top_kind="${group_kinds[top]}"
+    top_state="${case_states[top]}"
+  fi
+  raw="${raw_words[idx]}"
+  if [[ "${kinds[idx]}" == target ]]; then
+    # A redirection before a group's first word leaves it where a command
+    # name stands (`>out { ...; }`, `time -p >out { ...; }`).
+    group_time=${after_group_time}
+    continue
+  elif [[ "${kinds[idx]}" == sep ]]; then
+    # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
+    case "${words[idx]}" in
+    '(')
+      if [[ "${top_kind}" == case && "${top_state}" == pattern ]]; then
+        : # a case pattern's optional opening paren
+      elif ((${array_opens[idx]:-0})); then
+        push_group '$' "${idx}" # an array's values
+      elif ((idx > 0)) && [[ "${kinds[idx - 1]}" == word ]] &&
+        [[ "${raw_words[idx - 1]}" == '<(' || "${raw_words[idx - 1]}" == '>(' ]]; then
+        push_group '$' "${idx}" # a process substitution
+      else
+        push_group '(' "${idx}"
+      fi
+      group_command=1
+      ;;
+    '$(')
+      push_group '$' "${idx}"
+      group_command=1
+      ;;
+    '$)')
+      if [[ "${top_kind}" == '(' ]]; then
+        # The split counts only `$(`, so the `)` of a subshell written
+        # directly inside one (`$( ( git diff HEAD ) >.env )`) arrives as
+        # `$)`. It ends that subshell, and a redirection after it is the
+        # subshell's: keep what it was in `closed_*` as a `)` would.
+        pop_group '('
+      else
+        pop_group '$'
+        closed_kind=''
+      fi
+      group_command=0
+      ;;
+    ')')
+      if [[ "${top_kind}" == '(' || "${top_kind}" == '$' ]]; then
+        top_start="${group_starts[top]}"
+        pop_group "${top_kind}"
+        group_command=0
+        if [[ "${closed_kind}" == '$' ]]; then
+          closed_kind=''
+        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
+          # The `))` that ends a `for ((...))` header: the body, a `do` or a
+          # `{` (optionally after a `;`), follows where a command name stands.
+          closed_kind=''
+          group_command=1
+          for_brace_pending=1
+        elif ((top_start == idx - 1)); then
+          # `name()`: the function's compound body follows.
+          closed_kind=''
+          group_command=1
+        fi
+      elif [[ "${top_kind}" == case ]]; then
+        case_states[top]=body # the `)` that ends a clause's pattern
+        group_command=1
+      else
+        group_command=0
+      fi
+      ;;
+    *)
+      # `;;`, `;&` and `;;&` end a case clause, and the next word is a
+      # pattern. The split keeps each character as a separator of its own,
+      # so they are read from the string itself.
+      if [[ "${top_kind}" == case && "${top_state}" == body ]] &&
+        [[ "${command_string:sep_offsets[idx]:2}" == ';;' || "${command_string:sep_offsets[idx]:2}" == ';&' ]]; then
+        case_states[top]=pattern
+      fi
+      group_command=1
+      ;;
+    esac
+  elif [[ "${top_kind}" == case && "${top_state}" != body ]]; then
+    if [[ "${raw}" == in && "${top_state}" == head ]]; then
+      case_states[top]=pattern
+    elif [[ "${raw}" == "esac" && "${top_state}" == pattern ]]; then
+      # `esac` ends the case only as the first word of a pattern position.
+      # After a `|` or a pattern's opening `(` it is a literal pattern
+      # (`case x in x|esac) ...;; esac >o` still has its case open).
+      if ! ((idx > 0)) || [[ "${kinds[idx - 1]}" != sep ]] ||
+        { [[ "${words[idx - 1]}" != '|' ]] && [[ "${words[idx - 1]}" != '(' ]]; }; then
+        pop_group case
+      fi
+    fi
+    group_command=0
+  elif ((group_function)); then
+    group_function=0
+    group_command=1
+  elif ((group_command)); then
+    case "${raw}" in
+    '{')
+      if ((was_for_brace_pending)); then
+        push_group 'for{' "${idx}" # `for ((...)) { ...; }`: this brace ends the for too
+      else
+        push_group '{' "${idx}"
+      fi
+      ;;
+    '}')
+      pop_group '{ for{'
+      if [[ "${closed_kind}" == 'for{' ]]; then
+        # The body's brace closes the `for` opened before it; the for group
+        # has seen the same commands, and its redirections are the body's.
+        pop_group for
+      fi
+      group_command=0
+      ;;
+    if | while | until) push_group "${raw}" "${idx}" ;;
+    for | select | case)
+      push_group "${raw}" "${idx}"
+      group_command=0
+      ;;
+    'fi')
+      pop_group if
+      group_command=0
+      ;;
+    'done')
+      pop_group 'for select while until'
+      group_command=0
+      ;;
+    'esac')
+      pop_group case
+      group_command=0
+      ;;
+    function) group_function=1 ;;
+    '!' | then | else | elif | do) ;;
+    time) group_time=1 ;;
+    coproc)
+      # `coproc NAME { ...; }`: the NAME is the coprocess's; the group is next.
+      coproc_name_is_next "${idx}" && idx=$((idx + 1))
+      ;;
+    -p | --)
+      # `time -p { ...; }`: time's option is not the command, so the group
+      # after it still stands where a command name does.
+      if ((after_group_time)); then
+        [[ "${raw}" == -p ]] && group_time=1
+      else
+        group_command=0
+      fi
+      ;;
+    *)
+      [[ "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || group_command=0
+      ;;
+    esac
+  fi
+  if [[ -z "${closed_kind}" ]] || ! ((closed_writes || closed_reads)); then
+    continue
+  fi
+  for ((k = idx + 1; k < ${#words[@]}; k++)); do
+    [[ "${kinds[k]}" == sep ]] && break
+    [[ "${kinds[k]}" == target ]] || continue
+    if ((closed_writes)) && redirection_writes_a_path "${redirects[k]}" "${words[k]}"; then
+      refuse "${GROUPED_REDIRECT_MSG}"
+    fi
+    if ((closed_reads)) && redirection_reads_a_denied_path "${redirects[k]}" "${words[k]}" "${raw_words[k]}" "${k}"; then
+      refuse "${GROUPED_STDIN_MSG}"
+    fi
+  done
+done
+
+# An `exec` that opens a file for the shell itself. `exec <.env` makes the
+# file the shell's standard input and `exec 3<.env` its descriptor 3, so
+# every later command of the string inherits it: `exec <.env; git log
+# --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the
+# file exactly as `git log --stdin <.env` does, with the redirection in a
+# command of its own with no git in it (#603; atomic-image-builder's
+# exec_reading_redirection(), #1025 there). So when the string names git
+# anywhere, quotes removed -- inside a brace group, or in a command string a
+# child shell inherits the descriptor in (`bash -c 'git log --stdin'`) -- a
+# `<` or `<>` from any path but /dev/null on a command with an `exec` word in
+# it is refused. Where the exec stands relative to git is not weighed, and
+# neither is whether it names a command: one that fails to run keeps the
+# shell, and its redirections, under `shopt -s execfail`. Both can only
+# over-refuse. An exec in the text an `eval` runs or the action a `trap`
+# runs, both in this shell (`trap 'exec <.env' DEBUG`), is read the same way.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+EXEC_STDIN_MSG='blocked: an exec in this string opens a file for reading (<FILE, N<FILE, <>FILE), and an exec that keeps the shell (it runs no command, or its command fails under shopt -s execfail) opens it for the shell itself, so every later command of the string inherits it: `exec <.env; git log --stdin` and `exec 3<.env; git log --stdin <&3` print the first line of the file as a bad revision exactly as `git log --stdin <.env` does, past the Read(...) deny rules in .claude/settings.json. An exec in the text of an eval or the action of a trap runs in this shell too, and a child shell (`bash -c`) inherits the descriptor. This string also runs git, so the exec is refused. Name revisions and paths as arguments instead. exec </dev/null opens nothing to print and is not affected.'
+
+# An `exec` with an output redirection is the write twin: `exec >.env; git
+# diff HEAD` makes the file the shell's standard output, so git's diff is
+# written into it exactly as `git diff HEAD >.env` writes it. Refused the same
+# way, wherever the exec stands in a string that names git. A descriptor form
+# (`exec 2>&1`, `exec >&-`) and /dev/null open no file to write.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+EXEC_STDOUT_MSG='blocked: an exec in this string opens a file for writing (>FILE, >>FILE, >|FILE, &>FILE, N>FILE), and an exec that keeps the shell opens it for the shell itself, so every later command of the string writes to it: `exec >.env; git diff HEAD` writes the diff into .env exactly as the refused `git diff HEAD >.env` does. This string also runs git, so the exec is refused. Descriptor forms (2>&1, >&2, >&-) and /dev/null are not affected.'
+
+# Whether a command text, quotes already removed, holds an `exec` with an
+# input redirection from a path other than /dev/null. `<<`, `<<<` and `<&N`
+# open no path; a `(` or `)` ends the command as a `;` does.
+exec_word_re='(^|[[:space:]{!&|])exec([[:space:]<>&]|$)'
+exec_input_re='(^|[^<])[<][>]?[[:space:]]*([^[:space:]<>&]+)(.*)$'
+text_execs_an_input() {
+  local text="$1" piece
+  text="${text//[$';&|()']/$'\n'}"
+  while IFS= read -r piece; do
+    [[ "${piece}" =~ ${exec_word_re} ]] || continue
+    while [[ "${piece}" =~ ${exec_input_re} ]]; do
+      [[ "${BASH_REMATCH[2]}" != /dev/null ]] && return 0
+      piece="${BASH_REMATCH[3]}"
+    done
+  done <<<"${text}"
+  return 1
+}
+
+# Whether a command text, quotes already removed, holds an `exec` with an
+# output redirection to a path other than /dev/null: the write twin of
+# text_execs_an_input, for the text of an eval or the action of a trap
+# (`trap 'exec >.env' DEBUG`). `>&N` and `>&-` open no path.
+exec_output_re='(&>>?|[0-9]*>[>|&]?)[[:space:]]*([^[:space:]<>&|;()]+)(.*)$'
+exec_fd_word_re='^([0-9]+-?|-)$'
+text_execs_an_output() {
+  local text="$1" piece op word
+  text="${text//[$';()']/$'\n'}"
+  while IFS= read -r piece; do
+    [[ "${piece}" =~ ${exec_word_re} ]] || continue
+    while [[ "${piece}" =~ ${exec_output_re} ]]; do
+      op="${BASH_REMATCH[1]}" word="${BASH_REMATCH[2]}" piece="${BASH_REMATCH[3]}"
+      # `>&WORD` is a descriptor (`>&2`, `>&2-`, `>&-`) only for a number or -;
+      # any other word is a file, written as `>WORD` is.
+      if [[ "${op}" == *'>&' && "${word}" =~ ${exec_fd_word_re} ]]; then
+        continue
+      fi
+      [[ "${word}" != /dev/null ]] && return 0
+    done
+  done <<<"${text}"
+  return 1
+}
+
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+EXEC_TRAP_EXPANSION_MSG='blocked: the action of a trap in this string holds a `$` or a backtick, so the text it runs is only known when the trap fires, and this string also runs git: `a='\''exec <.env'\''; trap "$a" DEBUG; git log --stdin` runs an exec that opens .env for the shell, past the check of the text above. Write the action out as a literal, or run git in a string of its own.'
+
+# `git` as a word of the string, quotes removed, wherever it stands.
+exec_git_re='(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.-]|$)'
+exec_unquoted="${command_string//[\'\"\\]/}"
+if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
+  seg_exec=0   # a word of this command is exec
+  seg_opens=0  # a redirection of this command reads a path other than /dev/null
+  seg_writes=0 # a redirection of this command writes a path other than /dev/null
+  seg_runs=0   # this command is an eval or a trap, whose words are shell text
+  seg_trap=0   # this command is a trap
+  for ((idx = 0; idx <= ${#words[@]}; idx++)); do
+    if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
+      ((seg_trap)) && [[ "${words[idx]:-}" == '`' ]] && refuse "${EXEC_TRAP_EXPANSION_MSG}"
+      ((seg_exec && seg_opens)) && refuse "${EXEC_STDIN_MSG}"
+      ((seg_exec && seg_writes)) && refuse "${EXEC_STDOUT_MSG}"
+      seg_exec=0
+      seg_opens=0
+      seg_writes=0
+      seg_runs=0
+      seg_trap=0
+      continue
+    fi
+    if [[ "${kinds[idx]}" == target ]]; then
+      if [[ "${redirects[idx]}" == '<' || "${redirects[idx]}" == '<>' ]] && [[ "${words[idx]}" != /dev/null ]]; then
+        seg_opens=1
+      fi
+      if [[ "${redirects[idx]}" != '<>' && "${words[idx]}" != /dev/null ]] && redirection_writes_a_path "${redirects[idx]}" "${words[idx]}"; then
+        seg_writes=1
+      fi
+      continue
+    fi
+    [[ "${words[idx]##*/}" == exec ]] && seg_exec=1
+    if ((seg_runs)) && text_execs_an_input "${words[idx]}"; then
+      refuse "${EXEC_STDIN_MSG}"
+    fi
+    if ((seg_runs)) && text_execs_an_output "${words[idx]}"; then
+      refuse "${EXEC_STDOUT_MSG}"
+    fi
+    if ((seg_trap)) && [[ "${words[idx]}" == *['$`']* ]]; then
+      refuse "${EXEC_TRAP_EXPANSION_MSG}"
+    fi
+    if ((${command_names[idx]:-0})); then
+      [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]] && seg_runs=1
+      [[ "${words[idx]}" == trap ]] && seg_trap=1
+    fi
+  done
+fi
+
 # The wrappers the name scan above steps over, so the settings pass below
 # steps over the same ones.
 is_settings_env_wrapper() {
@@ -2374,10 +2817,14 @@ check_settings_env_segment() {
   ((n)) || return 0
   # The words that can open a command and come before its name. A `(` is a
   # separator, never a word here, and `}`, `fi` and `done` only close a
-  # command: bash allows no word after them in the same one.
+  # command: bash allows no word after them in the same one. A `function
+  # NAME` header is stepped over with its name, so the body of `function f {
+  # GIT_CONFIG_COUNT=0; }` is read at command position as after `f() {`
+  # (#603).
   while ((i < n)); do
     case "${seg[i]}" in
     '{' | '!' | if | then | else | elif | do | while | until | time | coproc) ((i++)) ;;
+    function) i=$((i + 2)) ;;
     *) break ;;
     esac
   done

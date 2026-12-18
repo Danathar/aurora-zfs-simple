@@ -2196,12 +2196,9 @@ done
 # 9e. the hook re-gates what the permission rules wave through. A command no
 # allow rule covers prompts on its own, and refusing it here would be the hook
 # deciding a question the settings file already decides; a redirection on
-# another command of the same string is that command's own.
-# The brace group and the subshell below are decided by Claude Code itself: it
-# asks before it runs any command that contains one, whatever the allow rows
-# say ("Contains compound_statement", "Contains subshell"; 2.1.273 and
-# 2.1.280), so the hook does not restate that. The check after 10f fails if an
-# allow row that could reach one is added.
+# another command of the same string is that command's own. A redirection
+# written after a group around an allow-listed command is that command's, not
+# another one's, and is refused in 9e-group below (#603).
 # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for unlisted in "echo x >cosign.pub" \
     "cat tests/run-tests.sh >cosign.pub" \
@@ -2209,8 +2206,6 @@ for unlisted in "echo x >cosign.pub" \
     "echo x >out; shellcheck tests/run-tests.sh" \
     "shellcheck tests/run-tests.sh | tee out" \
     ">out echo x; gh pr list" \
-    "bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub" \
-    "(shellcheck tests/run-tests.sh) >cosign.pub" \
     "echo x > >(cat >cosign.pub)" \
     "cat < <(gh pr list)" \
     "cat <(podman images)" \
@@ -2225,6 +2220,170 @@ for unlisted in "echo x >cosign.pub" \
     "git diff HEAD # > cosign.pub"; do
     run_pre "$(pre_payload_for "${unlisted}")"
     assert_eq "a redirection on a command no allow rule covers is left alone: ${unlisted}" \
+        "0" "${PRE_STATUS}"
+done
+
+# 9e-group. a redirection written after a group (#603). Bash applies a
+# redirection written after the `}`, `)`, `fi`, `done` or `esac` that ends a
+# group to every command inside it, so each of these opens the file for the
+# command inside exactly as the refused spelling without the group does.
+# Claude Code asks before a compound statement or a subshell in its default
+# mode, but bypass and auto modes prompt for nothing, so the hook decides.
+# shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
+for grouped in "{ git diff HEAD; } >cosign.pub" \
+    "( git diff HEAD ) >cosign.pub" \
+    "if true; then git diff HEAD; fi >cosign.pub" \
+    "for i in 1; do git diff HEAD; done >cosign.pub" \
+    "while false; do git log -1; done >cosign.pub" \
+    "case x in x) git diff HEAD;; esac >cosign.pub" \
+    "case x in (x) git diff HEAD;; esac >cosign.pub" \
+    "case x in x|esac) git diff HEAD;; esac >cosign.pub" \
+    "case x in (x|esac) git diff HEAD;; esac >.env" \
+    "case esac in (esac) git diff HEAD;; esac >.env" \
+    "coproc { git diff HEAD; } >cosign.pub" \
+    "coproc NAME { git diff HEAD; } >cosign.pub" \
+    "time -p { git diff HEAD; } >cosign.pub" \
+    "{ { git diff HEAD; }; } >cosign.pub" \
+    '{ echo $(git log -1); } >cosign.pub' \
+    "{ git diff HEAD; } 2>cosign.pub" \
+    "{ git diff HEAD; } >>cosign.pub" \
+    "{ git diff HEAD; } &>cosign.pub" \
+    'echo $( ( git diff HEAD ) >.env )' \
+    'echo $( ( ( git diff HEAD ) ) >.env )' \
+    "for ((i=0;i<1;i++)) { git diff HEAD; } >cosign.pub" \
+    "for ((i=0;i<1;i++)); { git diff HEAD; } >cosign.pub" \
+    "bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub" \
+    "(shellcheck tests/run-tests.sh) >cosign.pub" \
+    "{ podman images; } >cosign.pub"; do
+    run_pre "$(pre_payload_for "${grouped}")"
+    assert_eq "an output redirection after a group around a checked command is refused: ${grouped}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the group: ${grouped}" "${PRE_ERR}" "ends a group"
+done
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
+for grouped in "{ git log --stdin; } <.env" \
+    "( git log --stdin ) <.env" \
+    "if true; then git log --stdin; fi <.env" \
+    "coproc { git log --stdin; } <.env" \
+    "( git log --stdin ) <cosign.key" \
+    'x=$( ( git log --stdin ) <.env )' \
+    "for ((i=0;i<1;i++)) { git log --stdin; } <.env" \
+    "( git log --stdin ) </etc/passwd" \
+    "case x in x) git log --stdin;; (esac) :;; esac <.env"; do
+    run_pre "$(pre_payload_for "${grouped}")"
+    assert_eq "an input redirection after a group around git is refused: ${grouped}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the group: ${grouped}" "${PRE_ERR}" "ends a group holding a git command"
+done
+# What the group reading must leave alone: descriptor forms, a /dev/null
+# stdin, here-strings, a group with no checked command, a redirection inside the
+# group on another command, a case pattern's paren, an array's values, and a
+# body line of a here-document that only looks like a closer.
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
+for grouped in "{ git diff HEAD; } 2>&1" \
+    "( git log -1 ) >&2" \
+    "( git log --stdin ) </dev/null" \
+    "( git log --stdin ) <<<HEAD" \
+    "( git log --stdin ) <&0" \
+    "{ echo x; } >out; git log -1" \
+    "( echo x ) >out; git diff HEAD" \
+    "{ git log -1; echo x >out; }" \
+    "case x in (x) git log -1;; esac" \
+    "git log -1; ( echo x ) >out" \
+    "x=(a b); git log -1" \
+    'echo $( ( git diff HEAD ) 2>&1 )' \
+    "for ((i=0;i<1;i++)) { git diff HEAD; }; echo hi >out" \
+    "for ((i=0;i<1;i++)); do { git diff HEAD; }; done; echo hi >out" \
+    "cat <<EOF >out
+}
+EOF
+git log -1"; do
+    run_pre "$(pre_payload_for "${grouped}")"
+    assert_eq "a group reading that opens no file for a checked command is allowed: ${grouped}" \
+        "0" "${PRE_STATUS}"
+done
+
+# 9e-exec. an exec that opens a file for the shell itself (#603). Every later
+# command of the string inherits it, git included.
+for execd in "exec <.env; git log --stdin" \
+    "exec 3<.env; git log --stdin <&3" \
+    "exec 0<.env; git log --stdin" \
+    "exec <>.env; git log --stdin" \
+    "{ exec <.env; git log --stdin; }" \
+    "git log -1; exec <.env" \
+    "eval 'exec <.env'; git log --stdin" \
+    "trap 'exec <.env' DEBUG; git log --stdin" \
+    "exec <.env; bash -c 'git log --stdin'"; do
+    run_pre "$(pre_payload_for "${execd}")"
+    assert_eq "an exec that opens a file in a string that runs git is refused: ${execd}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the read: ${execd}" "${PRE_ERR}" "an exec in this string opens a file for reading"
+done
+for execd in "exec >.env; git diff HEAD" \
+    "trap 'exec >cosign.pub' DEBUG; git diff HEAD" \
+    "trap 'exec >.env' DEBUG; git diff HEAD" \
+    "trap 'exec >>.env' DEBUG; git diff HEAD" \
+    "trap 'exec &>.env' DEBUG; git diff HEAD" \
+    "trap 'exec>.env' DEBUG; git diff HEAD" \
+    "trap 'exec >&.env' DEBUG; git diff HEAD" \
+    "trap 'exec>&.env' DEBUG; git diff HEAD" \
+    "trap 'exec >& .env' DEBUG; git diff HEAD" \
+    "trap 'true&&exec >.env' DEBUG; git diff HEAD" \
+    "trap 'true||exec >.env' DEBUG; git diff HEAD" \
+    "trap 'true|exec >.env' DEBUG; git diff HEAD" \
+    "eval 'exec>.env'; git diff HEAD" \
+    "eval 'true&&exec >&.env'; git diff HEAD" \
+    "eval 'exec >.env'; git diff HEAD" \
+    "exec 2>err.txt; git log -1"; do
+    run_pre "$(pre_payload_for "${execd}")"
+    assert_eq "an exec that opens a file for writing in a string that runs git is refused: ${execd}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the write: ${execd}" "${PRE_ERR}" "an exec in this string opens a file for writing"
+done
+for execd in "a='exec <.env'; trap \"\$a\" DEBUG; git log --stdin" \
+    "trap \`echo 'exec >.env'\` DEBUG; git diff HEAD" \
+    "trap \$(echo 'exec >.env') DEBUG; git diff HEAD"; do
+    run_pre "$(pre_payload_for "${execd}")"
+    assert_eq "a trap action that expands in a string that runs git is refused: ${execd}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the trap: ${execd}" "${PRE_ERR}" "the action of a trap in this string holds"
+done
+for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
+    "trap 'exec 2>&1' DEBUG; git log -1" \
+    "trap 'exec >&2' DEBUG; git log -1" \
+    "trap 'exec >&-' DEBUG; git log -1" \
+    "trap 'exec>&2-' DEBUG; git log -1" \
+    "trap 'true&&exec >/dev/null' DEBUG; git log -1" \
+    "trap 'echo bye' EXIT; git log -1" \
+    "trap 'exec >.env' DEBUG; echo done" \
+    "exec </dev/null; git log -1" \
+    "exec 2>&1; git log -1" \
+    "exec >/dev/null; git log -1" \
+    "exec <.env; echo done" \
+    "exec <<<HEAD; git log -1"; do
+    run_pre "$(pre_payload_for "${execd}")"
+    assert_eq "an exec that opens no file for git is allowed: ${execd}" \
+        "0" "${PRE_STATUS}"
+done
+
+# 9e-function. `function NAME { ...; }` is read like `NAME() { ...; }` (#603):
+# the body's first word stands where a command name does.
+for fn in "function f { cd /tmp; }; f; git diff -- x .env" \
+    "function f { cd /tmp; git diff -- x .env; }; f" \
+    "function f { pushd /tmp; }; f; git diff -- x .env" \
+    "function f() { cd /tmp; }; f; git diff -- x .env" \
+    "function f { HOME=/tmp; }; f; git log -p" \
+    "function f { PATH=/tmp; }; f; git log -p" \
+    "function f { GIT_CONFIG_COUNT=0; }; f; git log -p"; do
+    run_pre "$(pre_payload_for "${fn}")"
+    assert_eq "a function-keyword body is read at command position: ${fn}" \
+        "2" "${PRE_STATUS}"
+done
+for fn in "function f { x=1; }; f; git log -p" \
+    "function f { :; }; f; git log -p" \
+    "echo function; git log -1"; do
+    run_pre "$(pre_payload_for "${fn}")"
+    assert_eq "a function-keyword body with nothing to refuse is allowed: ${fn}" \
         "0" "${PRE_STATUS}"
 done
 
@@ -3980,9 +4139,12 @@ assert_eq "no allow rule names an interpreter, so its loading options are out of
 # A redirection written after a subshell or a brace group:
 # `(git diff HEAD) >cosign.pub` and `(shellcheck -) <cosign.key` write and read
 # the same files as the refused `git diff HEAD >cosign.pub` and
-# `shellcheck - <cosign.key`, but the redirection stands outside the command,
-# and the hook does not charge it to the command inside (#238). It does not
-# need to while nothing here reaches those strings: Claude Code asks before it
+# `shellcheck - <cosign.key`, but the redirection stands outside the command.
+# The hook charges it to the command inside (9e-group, #603): it refuses the
+# write after a group that holds git or an allow-listed prefix, and the git
+# read of a denied path. The assertion below is defence in depth behind that
+# check, not the guard, and Claude Code's prompt is not relied on (bypass and
+# auto modes prompt for nothing). Where it does appear, Claude Code asks before it
 # runs any command that contains a subshell or a brace group, whatever the
 # allow rows say about the command inside ("Contains subshell", "Contains
 # compound_statement"). Checked on 2.1.273 and 2.1.280 with `Bash(git diff:*)`,

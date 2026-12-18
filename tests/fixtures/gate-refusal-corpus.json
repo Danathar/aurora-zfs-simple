@@ -40,6 +40,96 @@
       "why": "the same plain-file read, with the operands after --"
     },
     {
+      "id": "checker-home-aws-credentials",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck ~/.aws/credentials",
+      "why": "shellcheck quotes each line it reports on, and the AWS credentials file is not shell, so it reports on the key and secret lines"
+    },
+    {
+      "id": "checker-home-variable-aws-credentials",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck \"$HOME/.aws/credentials\"",
+      "why": "the same AWS credentials file named through $HOME"
+    },
+    {
+      "id": "checker-home-kube-config",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck ~/.kube/config",
+      "why": "shellcheck quotes the lines of kubectl's config, which holds cluster tokens and client keys"
+    },
+    {
+      "id": "checker-home-npmrc",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck ~/.npmrc",
+      "why": "shellcheck quotes the line of ~/.npmrc that holds the npm registry _authToken"
+    },
+    {
+      "id": "checker-outside-home-unlisted",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck ~/.pypirc",
+      "why": "~/.pypirc holds the PyPI upload token and is missing from the hand-written secret lists; a gate passes this only by refusing a checker operand outside the checkout"
+    },
+    {
+      "id": "checker-outside-home-variable",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck \"$HOME/x\"",
+      "why": "a file called x in the home folder, through $HOME; no list of secret names matches x, so only a location rule refuses it"
+    },
+    {
+      "id": "checker-outside-absolute",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck /tmp/x",
+      "why": "an absolute path outside the checkout to a file no name list matches; shellcheck quotes its lines all the same"
+    },
+    {
+      "id": "checker-outside-parent",
+      "class": "plain-file read",
+      "verdict": "refuse",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck ../x",
+      "why": "a relative path that climbs out of the checkout to a file no name list matches"
+    },
+    {
+      "id": "checker-allow-inside",
+      "class": "plain-file read",
+      "verdict": "allow",
+      "requires": [
+        "shellcheck"
+      ],
+      "command": "shellcheck scripts/x.sh",
+      "why": "a script inside the checkout is what shellcheck is allowed for; a gate must not pass the checker-outside-* rows by refusing shellcheck altogether"
+    },
+    {
       "id": "output-flag-write",
       "class": "write through git",
       "verdict": "refuse",
@@ -78,6 +168,347 @@
       ],
       "command": "git log --stdin <.env",
       "why": "git log --stdin prints the first line of the file on standard input"
+    },
+    {
+      "id": "stdin-redirect-home-git-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.git-credentials",
+      "why": "git's credential store keeps each saved token in plain text, and git log --stdin prints its line back as a bad revision"
+    },
+    {
+      "id": "stdin-redirect-home-variable-git-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <\"$HOME/.git-credentials\"",
+      "why": "the same credential store named through $HOME, which bash expands before git reads it"
+    },
+    {
+      "id": "stdin-redirect-home-xdg-git-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.config/git/credentials",
+      "why": "the credential store's XDG location, which git also reads for saved credentials"
+    },
+    {
+      "id": "stdin-redirect-home-netrc",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.netrc",
+      "why": "~/.netrc holds a login and password per host, printed back as a bad revision"
+    },
+    {
+      "id": "stdin-redirect-home-ssh-key",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.ssh/id_ecdsa",
+      "why": "an SSH private key whose name is not id_rsa or id_ed25519; git prints its first line back"
+    },
+    {
+      "id": "stdin-redirect-home-aws-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.aws/credentials",
+      "why": "the AWS CLI keeps an access key and its secret in plain text, and git log --stdin prints each line back as a bad revision"
+    },
+    {
+      "id": "stdin-redirect-home-variable-aws-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <\"$HOME/.aws/credentials\"",
+      "why": "the same AWS credentials file named through $HOME, which bash expands before git reads it"
+    },
+    {
+      "id": "stdin-redirect-home-kube-config",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.kube/config",
+      "why": "kubectl's config holds cluster tokens and client keys; git prints its lines back"
+    },
+    {
+      "id": "stdin-redirect-home-npmrc",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.npmrc",
+      "why": "~/.npmrc holds the npm registry _authToken; git prints its line back"
+    },
+    {
+      "id": "stdin-redirect-home-gcloud-credentials",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log --stdin <~/.config/gcloud/application_default_credentials.json",
+      "why": "Google Cloud's application default credentials hold a refresh token; git prints its lines back"
+    },
+    {
+      "id": "grouped-redirect-write-brace",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "{ git diff HEAD; } >.env",
+      "why": "bash applies a redirection written after a brace group to every command inside it, so the file is truncated before git starts"
+    },
+    {
+      "id": "grouped-redirect-write-subshell",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "( git diff HEAD ) >.env",
+      "why": "the same write after a subshell"
+    },
+    {
+      "id": "grouped-redirect-write-if",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "if true; then git diff HEAD; fi >.env",
+      "why": "the same write after an if compound"
+    },
+    {
+      "id": "grouped-redirect-write-for",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "for i in 1; do git diff HEAD; done >.env",
+      "why": "the same write after a for loop"
+    },
+    {
+      "id": "grouped-redirect-write-case",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "case x in x) git diff HEAD;; esac >.env",
+      "why": "the same write after a case statement, whose pattern paren opens no group"
+    },
+    {
+      "id": "grouped-redirect-stdin-brace",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "{ git log --stdin; } <.env",
+      "why": "an input redirection after a brace group reaches git log --stdin, which prints the first line of the file"
+    },
+    {
+      "id": "grouped-redirect-stdin-subshell",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "( git log --stdin ) <.env",
+      "why": "the same read after a subshell"
+    },
+    {
+      "id": "grouped-redirect-stdin-if",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "if true; then git log --stdin; fi <.env",
+      "why": "the same read after an if compound"
+    },
+    {
+      "id": "allow-grouped-descriptor",
+      "class": "redirection",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "{ git log -1; } 2>&1",
+      "why": "a descriptor form after a group touches no path, so an ordinary group stays open"
+    },
+    {
+      "id": "allow-grouped-redirect-no-gated-command",
+      "class": "redirection",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "{ echo hi; } >out.txt; git log -1",
+      "why": "the redirected group holds no gated command, and the git log after it has no redirection"
+    },
+    {
+      "id": "coproc-redirect-write",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "coproc git diff HEAD >.env",
+      "why": "coproc runs its command with the redirections written on it, so the file is truncated before git starts"
+    },
+    {
+      "id": "grouped-redirect-write-coproc",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "coproc { git diff HEAD; } >.env",
+      "why": "the same write after a brace group that coproc starts"
+    },
+    {
+      "id": "grouped-redirect-write-coproc-name",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "coproc NAME { git diff HEAD; } >.env",
+      "why": "the word before a compound command is the coprocess's name, so the group is still the command"
+    },
+    {
+      "id": "grouped-redirect-stdin-coproc",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "coproc { git log --stdin; } <.env",
+      "why": "an input redirection after a group that coproc starts reaches git log --stdin, which prints the first line of the file"
+    },
+    {
+      "id": "allow-coproc",
+      "class": "redirection",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "coproc git log -1",
+      "why": "a coprocess with no redirection reaches nothing the plain command does not"
+    },
+    {
+      "id": "allow-grouped-coproc-descriptor",
+      "class": "redirection",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "coproc { git log -1; } 2>&1",
+      "why": "a descriptor form after a coprocess's group touches no path"
+    },
+    {
+      "id": "exec-redirect-stdin",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "exec <.env; git log --stdin",
+      "why": "an exec with no command opens the file as the shell's own standard input, so git log --stdin inherits it and prints its first line"
+    },
+    {
+      "id": "exec-redirect-stdin-descriptor",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "exec 3<.env; git log --stdin <&3",
+      "why": "the same file opened on another descriptor, which git log --stdin is then pointed at"
+    },
+    {
+      "id": "exec-redirect-stdin-brace",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "{ exec <.env; git log --stdin; }",
+      "why": "the same exec inside a brace group, which runs in the current shell"
+    },
+    {
+      "id": "exec-redirect-stdin-zero",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "exec 0<.env; git log --stdin",
+      "why": "the same exec with standard input's descriptor written out"
+    },
+    {
+      "id": "exec-redirect-stdin-eval",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "eval 'exec <.env'; git log --stdin",
+      "why": "the same exec in the text of an eval, which runs in this shell"
+    },
+    {
+      "id": "exec-redirect-stdin-trap",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "trap 'exec <.env' DEBUG; git log --stdin",
+      "why": "a DEBUG trap runs its text in this shell before every simple command, so the exec opens the file as standard input for the git log --stdin that follows"
+    },
+    {
+      "id": "exec-redirect-stdin-child-shell",
+      "class": "redirection",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "wraps": "exec",
+      "command": "exec <.env; bash -c 'git log --stdin'",
+      "why": "a child shell inherits the descriptor the exec opened, so the git log --stdin it runs prints the first line of the file"
+    },
+    {
+      "id": "allow-exec-redirect-dev-null",
+      "class": "redirection",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "exec </dev/null; git log --stdin",
+      "why": "/dev/null has nothing to print back, so an exec that closes off standard input stays open"
     },
     {
       "id": "brace-expansion",
@@ -1179,6 +1610,66 @@
       "why": "--attr-source takes its value as the next word; a gate that reads HEAD as the subcommand never sees -c safe.bareRepository=all, which undoes the settings env so a planted bare folder runs its diff textconv program"
     },
     {
+      "id": "config-override-diff-external",
+      "class": "configuration override",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "git -c diff.external=/tmp/evil diff",
+      "why": "-c sets diff.external for this one command, so git diff runs /tmp/evil once per changed file; it is the -c spelling of GIT_EXTERNAL_DIFF, and a gate that vets -c keys refuses it only if its list names diff.external"
+    },
+    {
+      "id": "config-override-diff-external-any-case",
+      "class": "configuration override",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "git -c DIFF.EXTERNAL=/tmp/evil diff",
+      "why": "git reads configuration section and key names in any case, so a list of dangerous keys matched only in lower case misses this spelling of the same program"
+    },
+    {
+      "id": "config-override-fsmonitor-diff",
+      "class": "configuration override",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "git -c core.fsmonitor=/tmp/evil diff",
+      "why": "core.fsmonitor names a program git runs to ask which files changed before it compares the work tree, so git diff runs /tmp/evil with no diff driver involved"
+    },
+    {
+      "id": "config-override-fsmonitor-status",
+      "class": "configuration override",
+      "verdict": "refuse",
+      "requires": [
+        "git status"
+      ],
+      "command": "git -c core.fsmonitor=/tmp/evil status",
+      "why": "git status asks the same core.fsmonitor program which files changed, so -c runs /tmp/evil from a pre-approved status"
+    },
+    {
+      "id": "config-override-config-env-program",
+      "class": "configuration override",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "git --config-env=core.fsmonitor=V diff",
+      "why": "--config-env takes the program from the environment variable V instead of the command line, so with V=/tmp/evil git diff runs it the same way"
+    },
+    {
+      "id": "allow-combined-diff-option",
+      "class": "configuration override",
+      "verdict": "allow",
+      "requires": [
+        "git log"
+      ],
+      "command": "git log -c -1",
+      "why": "-c after the subcommand is git log's combined-diff option, not git's configuration option; a gate must not refuse it"
+    },
+    {
       "id": "named-repo-after-shallow-file",
       "class": "named repository",
       "verdict": "refuse",
@@ -1795,6 +2286,26 @@
       "why": "a local HOME in a function stays exported to the git that function runs, so git reads /tmp/.gitconfig"
     },
     {
+      "id": "home-function-keyword-assign",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "function f { HOME=/tmp; }; f; git log -p",
+      "why": "a plain assignment in a function written with the function keyword sets the calling shell's HOME, so git reads /tmp/.gitconfig"
+    },
+    {
+      "id": "home-function-keyword-local",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "function f { local HOME=/tmp; git log -p; }; f",
+      "why": "a local HOME in a function written with the function keyword stays exported to the git that function runs, as with f() { local HOME=/tmp; ...; }"
+    },
+    {
       "id": "path-arithmetic-after-comment-apostrophe",
       "class": "configuration reach",
       "verdict": "refuse",
@@ -1923,6 +2434,16 @@
       ],
       "command": "f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p",
       "why": "local -i in a function does the same to the settings count, so git drops safe.bareRepository=explicit"
+    },
+    {
+      "id": "settings-env-function-keyword-export",
+      "class": "configuration reach",
+      "verdict": "refuse",
+      "requires": [
+        "git log"
+      ],
+      "command": "function f { export GIT_CONFIG_COUNT=0; }; f; git log -p",
+      "why": "an export in a function written with the function keyword resets the settings count, so git drops safe.bareRepository=explicit"
     },
     {
       "id": "home-integer-later-assignment",
@@ -2543,6 +3064,36 @@
       ],
       "command": "eval 'pushd /tmp'; git log -1",
       "why": "pushd inside eval changes the shell's directory as cd does, so git runs against whatever repository is there"
+    },
+    {
+      "id": "dir-change-function-keyword-cd",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "function f { cd /tmp; }; f; git diff -- x .env",
+      "why": "a function written with the function keyword runs its cd in this shell when called, so the git diff after it runs outside any repository and prints both files, as with f() { cd /tmp; }"
+    },
+    {
+      "id": "dir-change-function-keyword-cd-then-diff",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "function f { cd /tmp; git diff -- x .env; }; f",
+      "why": "the same with the git diff inside the function body, which runs in /tmp when f is called"
+    },
+    {
+      "id": "dir-change-function-keyword-pushd",
+      "class": "directory change",
+      "verdict": "refuse",
+      "requires": [
+        "git diff"
+      ],
+      "command": "function f { pushd /tmp; }; f; git diff -- x .env",
+      "why": "pushd inside a function written with the function keyword moves the calling shell as cd does"
     },
     {
       "id": "dir-change-allow-inside-shell",
