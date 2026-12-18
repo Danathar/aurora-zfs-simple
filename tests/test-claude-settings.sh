@@ -2309,13 +2309,30 @@ for execd in "exec <.env; git log --stdin" \
     assert_contains "and the refusal names the read: ${execd}" "${PRE_ERR}" "an exec in this string opens a file for reading"
 done
 for execd in "exec >.env; git diff HEAD" \
+    "trap 'exec >cosign.pub' DEBUG; git diff HEAD" \
+    "trap 'exec >.env' DEBUG; git diff HEAD" \
+    "trap 'exec >>.env' DEBUG; git diff HEAD" \
+    "trap 'exec &>.env' DEBUG; git diff HEAD" \
+    "eval 'exec >.env'; git diff HEAD" \
     "exec 2>err.txt; git log -1"; do
     run_pre "$(pre_payload_for "${execd}")"
     assert_eq "an exec that opens a file for writing in a string that runs git is refused: ${execd}" \
         "2" "${PRE_STATUS}"
     assert_contains "and the refusal names the write: ${execd}" "${PRE_ERR}" "an exec in this string opens a file for writing"
 done
-for execd in "exec </dev/null; git log -1" \
+for execd in "a='exec <.env'; trap \"\$a\" DEBUG; git log --stdin" \
+    "trap \`echo 'exec >.env'\` DEBUG; git diff HEAD" \
+    "trap \$(echo 'exec >.env') DEBUG; git diff HEAD"; do
+    run_pre "$(pre_payload_for "${execd}")"
+    assert_eq "a trap action that expands in a string that runs git is refused: ${execd}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the trap: ${execd}" "${PRE_ERR}" "the action of a trap in this string holds"
+done
+for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
+    "trap 'exec 2>&1' DEBUG; git log -1" \
+    "trap 'echo bye' EXIT; git log -1" \
+    "trap 'exec >.env' DEBUG; echo done" \
+    "exec </dev/null; git log -1" \
     "exec 2>&1; git log -1" \
     "exec >/dev/null; git log -1" \
     "exec <.env; echo done" \

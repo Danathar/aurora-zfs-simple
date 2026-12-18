@@ -2666,6 +2666,27 @@ text_execs_an_input() {
   return 1
 }
 
+# Whether a command text, quotes already removed, holds an `exec` with an
+# output redirection to a path other than /dev/null: the write twin of
+# text_execs_an_input, for the text of an eval or the action of a trap
+# (`trap 'exec >.env' DEBUG`). `>&N` and `>&-` open no path.
+exec_output_re='(&>>?|[0-9]*>[>|]?)[[:space:]]*([^[:space:]<>&|;()]+)(.*)$'
+text_execs_an_output() {
+  local text="$1" piece
+  text="${text//[$';()']/$'\n'}"
+  while IFS= read -r piece; do
+    [[ "${piece}" =~ ${exec_word_re} ]] || continue
+    while [[ "${piece}" =~ ${exec_output_re} ]]; do
+      [[ "${BASH_REMATCH[2]}" != /dev/null ]] && return 0
+      piece="${BASH_REMATCH[3]}"
+    done
+  done <<<"${text}"
+  return 1
+}
+
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+EXEC_TRAP_EXPANSION_MSG='blocked: the action of a trap in this string holds a `$` or a backtick, so the text it runs is only known when the trap fires, and this string also runs git: `a='\''exec <.env'\''; trap "$a" DEBUG; git log --stdin` runs an exec that opens .env for the shell, past the check of the text above. Write the action out as a literal, or run git in a string of its own.'
+
 # `git` as a word of the string, quotes removed, wherever it stands.
 exec_git_re='(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_.-]|$)'
 exec_unquoted="${command_string//[\'\"\\]/}"
@@ -2674,14 +2695,17 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
   seg_opens=0  # a redirection of this command reads a path other than /dev/null
   seg_writes=0 # a redirection of this command writes a path other than /dev/null
   seg_runs=0   # this command is an eval or a trap, whose words are shell text
+  seg_trap=0   # this command is a trap
   for ((idx = 0; idx <= ${#words[@]}; idx++)); do
     if ((idx == ${#words[@]})) || [[ "${kinds[idx]}" == sep ]]; then
+      ((seg_trap)) && [[ "${words[idx]:-}" == '`' ]] && refuse "${EXEC_TRAP_EXPANSION_MSG}"
       ((seg_exec && seg_opens)) && refuse "${EXEC_STDIN_MSG}"
       ((seg_exec && seg_writes)) && refuse "${EXEC_STDOUT_MSG}"
       seg_exec=0
       seg_opens=0
       seg_writes=0
       seg_runs=0
+      seg_trap=0
       continue
     fi
     if [[ "${kinds[idx]}" == target ]]; then
@@ -2697,8 +2721,15 @@ if [[ "${exec_unquoted}" =~ ${exec_git_re} ]]; then
     if ((seg_runs)) && text_execs_an_input "${words[idx]}"; then
       refuse "${EXEC_STDIN_MSG}"
     fi
+    if ((seg_runs)) && text_execs_an_output "${words[idx]}"; then
+      refuse "${EXEC_STDOUT_MSG}"
+    fi
+    if ((seg_trap)) && [[ "${words[idx]}" == *['$`']* ]]; then
+      refuse "${EXEC_TRAP_EXPANSION_MSG}"
+    fi
     if ((${command_names[idx]:-0})); then
       [[ "${words[idx]}" == eval || "${words[idx]}" == trap ]] && seg_runs=1
+      [[ "${words[idx]}" == trap ]] && seg_trap=1
     fi
   done
 fi
