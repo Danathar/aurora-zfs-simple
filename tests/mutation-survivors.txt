@@ -78,3 +78,7 @@
 # pop_group or any other line reads one, so without the line the array is
 # created by that first assignment; no value any line reads changes.
 .claude/hooks/gate-git-diff.sh	delete	fn_body_names=()  # per entry that opened a group: the function it is the body of, or ''
+#
+# fn_body_calls starts empty: the first `+=` into it, and the `:-` where
+# call_runs reads it, behave the same with the declaration deleted.
+.claude/hooks/gate-git-diff.sh	delete	fn_body_calls=()  # per entry that opened a group: the command names called inside it

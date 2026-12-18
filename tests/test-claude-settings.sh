@@ -2315,6 +2315,8 @@ for called in "f() { git diff HEAD; }; f >.env" \
     "f() { git diff HEAD; }; f HEAD~1 >>.env" \
     "f() { git diff HEAD; }; { echo; }; f >.env" \
     "f() { git diff HEAD; }; { f; } >.env" \
+    "f() { g; }; g() { git diff HEAD; }; f >.env" \
+    "f() { g; }; g() { git diff HEAD; }; { f; } >.env" \
     "f() { podman images; }; f >cosign.pub"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a function that runs a checked command is refused: ${called}" \
@@ -2323,7 +2325,8 @@ for called in "f() { git diff HEAD; }; f >.env" \
 done
 for called in "f() { git log --stdin; }; f <.env" \
     "function f { git log --stdin; }; f <.env" \
-    "f() { git log --stdin; }; ( f ) <.env"; do
+    "f() { git log --stdin; }; ( f ) <.env" \
+    "f() { g; }; g() { git log --stdin; }; f <.env"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an input redirection on a call of a function that runs git is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -2333,13 +2336,20 @@ done
 # it, a call with no redirection or a descriptor form, a /dev/null stdin, and
 # a file fed to a function whose body runs only a gated prefix that reads no
 # stdin (after a git function's body closed last). A function defined right
-# after a checked group is not that group's name.
+# after a checked group is not that group's name. Following the names a body
+# calls ends at a name seen before (`f` and `g` call each other), starts fresh
+# at each call (`echo`, `g` after a git call), and follows only the called
+# function's own body, not every body's.
 for called in "f() { echo hi; }; f >out" \
     "f() { git diff HEAD; }; f" \
     "f() { git diff HEAD; }; f 2>&1" \
     "f() { git log --stdin; }; f </dev/null" \
     "f() { echo hi; }; ( git diff HEAD ); f >out" \
-    "f() { podman images; }; g() { git log -1; }; f <.env"; do
+    "f() { podman images; }; g() { git log -1; }; f <.env" \
+    "f() { g; }; g() { f; }; f >out" \
+    "f() { git diff HEAD; }; f; echo >out" \
+    "f() { git log -1; }; g() { podman images; }; f; g <.env" \
+    "f() { echo; }; g() { h; }; h() { git diff HEAD; }; f >out"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a call of a function that opens no file for a checked command is allowed: ${called}" \
         "0" "${PRE_STATUS}"

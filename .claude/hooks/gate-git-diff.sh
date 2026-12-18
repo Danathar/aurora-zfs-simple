@@ -2444,6 +2444,7 @@ fn_def_name=''    # a function's name, until the group that is its body opens
 fn_body_names=()  # per entry that opened a group: the function it is the body of, or ''
 fn_writes=' '     # the functions whose body ran git or a gated prefix, space-separated
 fn_reads=' '      # those of them whose body ran git
+fn_body_calls=()  # per entry that opened a group: the command names called inside it
 
 push_group() {
   group_kinds+=("$1")
@@ -2479,6 +2480,30 @@ pop_group() {
     return 0
   done
   return 1
+}
+
+# Sets call_writes and call_reads for a call of the name $1: 1 when the body
+# of a function by that name, or of any function it calls, ran git or a gated
+# prefix, and ran git. Bash looks a function's name up when the call runs, so
+# a body may call one defined after it: `f() { g; }; g() { git diff HEAD; };
+# f >.env` writes the diff into .env. Each name is followed once.
+call_runs() {
+  local pending=("$1") seen=' ' name start more
+  call_writes=0
+  call_reads=0
+  while ((${#pending[@]})); do
+    name="${pending[-1]}"
+    unset 'pending[-1]'
+    [[ "${seen}" == *" ${name} "* ]] && continue
+    seen+="${name} "
+    [[ "${fn_writes}" == *" ${name} "* ]] && call_writes=1
+    [[ "${fn_reads}" == *" ${name} "* ]] && call_reads=1
+    for start in "${!fn_body_names[@]}"; do
+      [[ "${fn_body_names[start]}" == "${name}" ]] || continue
+      read -ra more <<<"${fn_body_calls[start]:-}"
+      pending+=("${more[@]}")
+    done
+  done
 }
 
 group_command=1  # the next word stands where a command name does
@@ -2653,12 +2678,16 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ;;
     *)
       [[ "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || group_command=0
+      # Every open group keeps the names called in it, for call_runs.
+      for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+        fn_body_calls[group_starts[g]]+=" ${words[idx]} "
+      done
       # A call of a function whose body ran git or a gated prefix (#605).
-      if [[ "${fn_writes}" == *" ${words[idx]} "* ]]; then
+      call_runs "${words[idx]}"
+      if ((call_writes)); then
         closed_kind=call
         closed_writes=1
-        closed_reads=0
-        [[ "${fn_reads}" == *" ${words[idx]} "* ]] && closed_reads=1
+        closed_reads=${call_reads}
         for ((g = 0; g < ${#group_kinds[@]}; g++)); do
           group_writes[g]=1
           ((closed_reads)) && group_reads[g]=1
