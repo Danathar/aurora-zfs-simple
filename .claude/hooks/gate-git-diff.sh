@@ -2547,7 +2547,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   elif [[ "${top_kind}" == case && "${top_state}" != body ]]; then
     if [[ "${raw}" == in && "${top_state}" == head ]]; then
       case_states[top]=pattern
-    elif [[ "${raw}" == esac && "${top_state}" == pattern ]]; then
+    elif [[ "${raw}" == "esac" && "${top_state}" == pattern ]]; then
       pop_group case
     fi
     group_command=0
@@ -2599,7 +2599,9 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ;;
     esac
   fi
-  [[ -n "${closed_kind}" ]] && ((closed_writes || closed_reads)) || continue
+  if [[ -z "${closed_kind}" ]] || ! ((closed_writes || closed_reads)); then
+    continue
+  fi
   for ((k = idx + 1; k < ${#words[@]}; k++)); do
     [[ "${kinds[k]}" == sep ]] && break
     [[ "${kinds[k]}" == target ]] || continue
