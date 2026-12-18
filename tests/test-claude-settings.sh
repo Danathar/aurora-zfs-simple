@@ -2237,6 +2237,9 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
     "while false; do git log -1; done >cosign.pub" \
     "case x in x) git diff HEAD;; esac >cosign.pub" \
     "case x in (x) git diff HEAD;; esac >cosign.pub" \
+    "case x in x|esac) git diff HEAD;; esac >cosign.pub" \
+    "case x in (x|esac) git diff HEAD;; esac >.env" \
+    "case esac in (esac) git diff HEAD;; esac >.env" \
     "coproc { git diff HEAD; } >cosign.pub" \
     "coproc NAME { git diff HEAD; } >cosign.pub" \
     "time -p { git diff HEAD; } >cosign.pub" \
@@ -2258,7 +2261,8 @@ for grouped in "{ git log --stdin; } <.env" \
     "if true; then git log --stdin; fi <.env" \
     "coproc { git log --stdin; } <.env" \
     "( git log --stdin ) <cosign.key" \
-    "( git log --stdin ) </etc/passwd"; do
+    "( git log --stdin ) </etc/passwd" \
+    "case x in x) git log --stdin;; (esac) :;; esac <.env"; do
     run_pre "$(pre_payload_for "${grouped}")"
     assert_eq "an input redirection after a group around git is refused: ${grouped}" \
         "2" "${PRE_STATUS}"

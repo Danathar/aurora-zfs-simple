@@ -2548,7 +2548,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     if [[ "${raw}" == in && "${top_state}" == head ]]; then
       case_states[top]=pattern
     elif [[ "${raw}" == "esac" && "${top_state}" == pattern ]]; then
-      pop_group case
+      # `esac` ends the case only as the first word of a pattern position.
+      # After a `|` or a pattern's opening `(` it is a literal pattern
+      # (`case x in x|esac) ...;; esac >o` still has its case open).
+      if ! ((idx > 0)) || [[ "${kinds[idx - 1]}" != sep ]] ||
+        { [[ "${words[idx - 1]}" != '|' ]] && [[ "${words[idx - 1]}" != '(' ]]; }; then
+        pop_group case
+      fi
     fi
     group_command=0
   elif ((group_function)); then
