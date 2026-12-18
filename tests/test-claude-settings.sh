@@ -1783,7 +1783,17 @@ esac
     'f() { git diff HEAD; }; eval f \>.env' \
     'f() { git diff HEAD; }; eval '"'"'f'"'"' >.env' \
     'f() { git diff HEAD; }; eval '"'"'git status; f >.env'"'"'' \
-    'function f { git diff HEAD; }; eval '"'"'f >cosign.pub'"'"''; do
+    'function f { git diff HEAD; }; eval '"'"'f >cosign.pub'"'"'' \
+    'f() { git diff HEAD; }; eval '"'f >/dev/null'" \
+    'f() { git diff HEAD; }; source f >.env' \
+    'f() { git diff HEAD; }; . f >.env' \
+    'f() { git diff HEAD; }; export -f f; bash -c f >.env' \
+    'f() { git diff HEAD; }; export -f f; bash -c '"'f >.env'" \
+    'f() { git diff HEAD; }; sh -c '"'f >.env'" \
+    'f() { git diff HEAD; }; sh <<<'"'f >.env'" \
+    'f() { git diff HEAD; }; source /dev/stdin <<<'"'f >.env'" \
+    'f() { git diff HEAD; }; <<<'"'f >.env'"' sh' \
+    'f() { git diff HEAD; }; bash -c "eval f \>.env"'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1799,12 +1809,31 @@ for called in 'f() { git log --stdin; }; f <.env' \
     'f() { git log --stdin; }; ( f <.env ); echo done' \
     'f() { git log --stdin; }; ( f; echo ) <.env' \
     'f() { git log --stdin; }; { f; echo; } <.env' \
-    'f() { git log --stdin; }; eval '"'"'f <.env'"'"''; do
+    'f() { git log --stdin; }; eval '"'"'f <.env'"'"'' \
+    'f() { git log --stdin; }; eval '"'f'"' <.env' \
+    'f() { git log --stdin; }; eval f \<.env' \
+    'f() { git log --stdin; }; source f <.env' \
+    'f() { git log --stdin; }; sh -c '"'f <.env'" \
+    'f() { git log --stdin; }; sh <<<'"'f <.env'"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a file fed to a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
     assert_contains "and the refusal names the read: ${called}" \
         "${PRE_ERR}" "take revisions from standard input"
+done
+# A call inside an if, a loop or a case, or after an `exec` that opens a file,
+# is held to the same test by the scans that read a redirection written after
+# a group and an `exec` (#603): the call marks the groups around it as git does.
+for called in 'f() { git diff HEAD; }; if true; then f; fi >.env' \
+    'f() { git diff HEAD; }; for i in 1; do f; done >.env' \
+    'f() { git diff HEAD; }; while false; do f; done >.env' \
+    'f() { git diff HEAD; }; case x in x) f;; esac >.env' \
+    'f() { git log --stdin; }; if true; then f; fi <.env' \
+    'f() { git log --stdin; }; case x in x) f;; esac <.env' \
+    'f() { git diff HEAD; }; exec >.env; f'; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "a redirection after the group a call stands in is refused: ${called}" \
+        "2" "${PRE_STATUS}"
 done
 # A function with no git in the string, a call with no redirection or with a
 # descriptor form, and an input git may read, are left alone.
@@ -1845,7 +1874,21 @@ for calledok in 'f() { echo hi; }; f >out' \
     'f() { git diff HEAD; }; ( case x in x) echo;; esac ); f 2>&1' \
     'f() { git diff HEAD; }; f; ( case x in x) echo;; esac ) >out' \
     'f() { echo hi; }; eval '"'"'f >out'"'"'' \
-    'f() { git diff HEAD; }; eval f'; do
+    'f() { git diff HEAD; }; eval f' \
+    'f() { git diff HEAD; }; eval '"'f 2>&1'" \
+    'f() { git diff HEAD; }; eval '"'f'"' 2>&1' \
+    'f() { git diff HEAD; }; eval '"'echo hi >out'" \
+    'f() { git diff HEAD; }; sh -c '"'f'" \
+    'f() { git diff HEAD; }; sh <<<'"'echo hi >out'" \
+    'f() { git diff HEAD; }; sh <<<'"'echo hi'" \
+    'f() { git diff HEAD; }; sh <'"'f >.env'" \
+    'git status; echo f ( ); f >out' \
+    'f() { git diff HEAD; }; "function" g; g >out' \
+    'f() { git log --stdin; }; eval '"'f </dev/null'" \
+    'f() { git diff HEAD; }; if true; then echo; fi >out' \
+    'f() { git diff HEAD; }; if true; then f; fi 2>&1' \
+    'f() { git diff HEAD; }; f; if true; then echo; fi >out' \
+    'eval "echo hi >out"'; do
     run_pre "$(pre_payload_for "${calledok}")"
     assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
         "0" "${PRE_STATUS}"

@@ -94,3 +94,18 @@
 .claude/hooks/gate-git-diff.sh	delete	: # the optional `(` before a case pattern opens nothing
 .claude/hooks/gate-git-diff.sh	delete	case_st=''
 .claude/hooks/gate-git-diff.sh	delete	unset 'call_stack[-1]'
+#
+# The function calls read through `eval`, a shell and a here-string (#605).
+#   - `local -a call_names` in `mentions_function_call`: the name is also a
+#     top-level array, read only before that function ever runs, so without
+#     the `local` the call overwrites a value nothing reads again.
+#   - the function's last line: with it changed to `return 0`, or deleted
+#     (the function then ends on the loop's own status), the text of an `eval`
+#     that names no function is read alone with the definitions in front of
+#     it, which only adds a reading. What that reading can refuse for a text
+#     with no function in it is what the same text is refused for on its own,
+#     and the text names a gated command then, which the scan of each word
+#     reads anyway. No input found whose verdict differs.
+.claude/hooks/gate-git-diff.sh	delete	local -a call_names
+.claude/hooks/gate-git-diff.sh	return 1	return 1 # the text names no function the string defines
+.claude/hooks/gate-git-diff.sh	delete	return 1 # the text names no function the string defines

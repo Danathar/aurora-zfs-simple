@@ -1803,6 +1803,16 @@ at_keyword_position() {
   ((j < 0)) || [[ "${kinds[j]}" == sep ]]
 }
 
+# Whether a word in command position runs the text it is given as shell
+# commands: `eval`, `source` and `.` in this shell, and a shell by name, which
+# has this string's functions after `export -f`.
+runs_text() {
+  case "${1##*/}" in
+  eval | source | . | bash | sh | dash | ash | ksh | zsh) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
 # A redirection written on a call of a shell function reaches the function's
 # body: bash applies it to every command the body runs. So `f() { git diff
 # HEAD; }; f >cosign.pub` truncates the trust anchor exactly as `git diff HEAD
@@ -1825,16 +1835,33 @@ at_keyword_position() {
 # or after the `)` or `}` that closes a `(...)` subshell or `{ ...; }` group
 # the call stands in (`{ f; } >.env`). A `$(...)` is a command of its own, as
 # above, and a backtick is read through, which can only over-refuse.
+#
+# The call can also stand behind a word that runs text. `eval 'f' >.env`,
+# `source f >.env` and `bash -c f >.env` (after `export -f f`) hand the call to
+# a shell that applies the redirection to it, so `eval`, `source`, `.` and a
+# shell's own name in command position count as a call (`runs_text`). The text
+# such a word is given is read with the definitions in front of it, as the text
+# `eval` runs is: `sh -c 'f >.env'` and a here-string (`sh <<<'f >.env'`,
+# `source /dev/stdin <<<'f >.env'`, wherever it stands) carry the redirection
+# inside the text, where a reading with no definitions sees `f` as an unknown
+# command. A call also marks the groups around it for the scan that reads a
+# redirection written after one (`if true; then f; fi >.env`, #603), the way
+# a git word does.
 func_names=' ' # the names this string defines as functions, space-separated
 func_git=0     # a `git` word stands somewhere in the string
 func_prefix='' # a definition of each, put ahead of a text read on its own
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   [[ "${kinds[idx]}" == word ]] || continue
   [[ "${words[idx]}" == git ]] && func_git=1
-  ((${command_names[idx]:-0})) || continue
-  if [[ "${words[idx]}" == function && "${kinds[idx + 1]-}" == word ]]; then
+  # The name scan above steps over `function` and the NAME after it, so
+  # neither is a command name there: the header is read here, where bash reads
+  # the reserved word.
+  if [[ "${raw_words[idx]}" == function && "${words[idx]}" == function && "${kinds[idx + 1]-}" == word ]] &&
+    at_keyword_position "${idx}"; then
     func_names+="${words[idx + 1]} "
-  elif [[ "${kinds[idx + 1]-}" == sep && "${words[idx + 1]-}" == '(' &&
+  fi
+  ((${command_names[idx]:-0})) || continue
+  if [[ "${kinds[idx + 1]-}" == sep && "${words[idx + 1]-}" == '(' &&
     "${kinds[idx + 2]-}" == sep && "${words[idx + 2]-}" == ')' ]]; then
     func_names+="${words[idx]} "
   fi
@@ -1934,9 +1961,11 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
           "${raw_words[idx - 1]-}" == in && ! ("${kinds[idx + 1]-}" == sep &&
           "${words[idx + 1]-}" == [\)\|]) ]]; }; then
         case_st="${case_st%?}"
-      elif ((${command_names[idx]:-0})) && [[ "${func_names}" == *" ${words[idx]} "* ]]; then
+      elif ((${command_names[idx]:-0})) &&
+        { [[ "${func_names}" == *" ${words[idx]} "* ]] || runs_text "${words[idx]}"; }; then
         call_seen=1
         call_any=1
+        call_words[idx]=1
         for call_group in "${!group_calls[@]}"; do
           group_calls[call_group]=1
         done
@@ -2384,6 +2413,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   # inside it. Git is held to both rules, a gated prefix to the write rule.
   ((cmd_gated || cmd_git)) && gated_words[idx]=1
   ((cmd_git)) && git_words[idx]=1
+  # A call of a function that runs git, or a word that runs text, is held to
+  # the same rules: the redirection after the group it stands in reaches it.
+  if ((${call_words[idx]:-0})); then
+    gated_words[idx]=1
+    git_words[idx]=1
+  fi
   # podman's profile-writing globals, checked at each word rather than at the
   # prefix because they stand after the subcommand `podman ps`/`images`/
   # `inspect` the allow row matches (`podman images --cpu-profile cosign.pub`).
@@ -3865,14 +3900,13 @@ names_gated_command() {
 # defines, a word of its own: the text `eval` runs that names one is read
 # alone with the definitions in front of it, as one that names git is read.
 mentions_function_call() {
-  [[ -n "${func_prefix}" ]] || return 1
   local spelled=" ${1//[^A-Za-z0-9_.-]/ } " call_name
   local -a call_names
   read -r -a call_names <<<"${func_names}"
   for call_name in "${call_names[@]}"; do
     [[ "${spelled}" == *" ${call_name} "* ]] && return 0
   done
-  return 1
+  return 1 # the text names no function the string defines
 }
 
 # Whether a command string names one of them, so that reading it could
@@ -4316,6 +4350,13 @@ unlisted_program_refusal() {
   fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do
     idx=${indices[pos]}
+    # A here-string is the text a shell reads from its standard input, read
+    # wherever it stands, before the program's name included
+    # (`<<<'f >.env' sh`), as the words of `sh -c` are.
+    if [[ "${kinds[idx]}" == target && "${redirects[idx]}" == *'<<<' ]]; then
+      unquote_word "${raw_words[idx]}"
+      mentions_function_call "${unquoted}" && refuse_if_refused_alone "${program}" "${moved}${unquoted}"
+    fi
     if ((idx <= first)) || [[ "${kinds[idx]}" != word ]]; then
       continue
     fi
@@ -4368,7 +4409,7 @@ unlisted_program_refusal() {
       done
     fi
     for text in "${texts[@]}"; do
-      if [[ -n "${text}" ]] && mentions_gated_command "${text}"; then
+      if [[ -n "${text}" ]] && { mentions_gated_command "${text}" || mentions_function_call "${text}"; }; then
         refuse_if_refused_alone "${program}" "${moved}${text}"
       fi
     done
