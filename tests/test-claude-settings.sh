@@ -4128,9 +4128,12 @@ assert_eq "no allow rule names an interpreter, so its loading options are out of
 # A redirection written after a subshell or a brace group:
 # `(git diff HEAD) >cosign.pub` and `(shellcheck -) <cosign.key` write and read
 # the same files as the refused `git diff HEAD >cosign.pub` and
-# `shellcheck - <cosign.key`, but the redirection stands outside the command,
-# and the hook does not charge it to the command inside (#238). It does not
-# need to while nothing here reaches those strings: Claude Code asks before it
+# `shellcheck - <cosign.key`, but the redirection stands outside the command.
+# The hook charges it to the command inside (9e-group, #603): it refuses the
+# write after a group that holds git or an allow-listed prefix, and the git
+# read of a denied path. The assertion below is defence in depth behind that
+# check, not the guard, and Claude Code's prompt is not relied on (bypass and
+# auto modes prompt for nothing). Where it does appear, Claude Code asks before it
 # runs any command that contains a subshell or a brace group, whatever the
 # allow rows say about the command inside ("Contains subshell", "Contains
 # compound_statement"). Checked on 2.1.273 and 2.1.280 with `Bash(git diff:*)`,
