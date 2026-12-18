@@ -97,6 +97,8 @@ a redirection into a gated read.|GIT_STDIN_MSG|`git log`/`show`/`diff --stdin < 
 a redirection into a gated read.|GIT_STDIN_MSG|`git log`/`show`/`diff --stdin < FILE`|git show --stdin < .env
 a redirection into a gated read.|GIT_STDIN_MSG|`git log`/`show`/`diff --stdin < FILE`|git diff --stdin < .env
 a redirection into a gated read.|BASH_READ_MSG|`bash -n - < FILE`|bash -n - < .env
+a redirection into a gated read.|GROUPED_STDIN_MSG|`( git log --stdin ) < FILE`|( git log --stdin ) < .env
+a redirection into a gated read.|EXEC_STDIN_MSG|`exec < FILE; git log --stdin`|exec < .env; git log --stdin
 a gh filter reading the environment.|GH_JQ_ENV_MSG|`gh pr view 1 --json number --jq env`|gh pr view 1 --json number --jq env
 a gh filter reading the environment.|GH_JQ_ENV_MSG|(`-q`)|gh run list -q env
 a gh filter reading the environment.|GH_JQ_ENV_MSG|`{e,}nv`|gh run view 1 --jq {e,}nv
@@ -138,7 +140,7 @@ EOF
 # Messages the hook defines that no bullet describes today. The list is
 # "worth knowing", not exhaustive; naming them here makes leaving one out a
 # decision rather than an accident.
-NOT_LISTED="BASH_ECHO_MSG CMD_MSG EXPAND_MSG EXPORT_ENV_MSG EXTGLOB_SUBST_MSG GATED_HEREDOC_MSG GATED_REDIRECT_MSG GATED_SUBST_MSG GIT_GLOB_MSG QUOTED_SUBST_MSG REDIRECT_MSG SHELLCHECK_OPTS_MSG SKOPEO_CONFIG_MSG UNLISTED_PROGRAM_MSG WRAPPER_PATH_MSG XARGS_MSG"
+NOT_LISTED="BASH_ECHO_MSG CMD_MSG EXEC_STDOUT_MSG EXPAND_MSG EXPORT_ENV_MSG EXTGLOB_SUBST_MSG GATED_HEREDOC_MSG GATED_REDIRECT_MSG GATED_SUBST_MSG GIT_GLOB_MSG GROUPED_REDIRECT_MSG QUOTED_SUBST_MSG REDIRECT_MSG SHELLCHECK_OPTS_MSG SKOPEO_CONFIG_MSG UNLISTED_PROGRAM_MSG WRAPPER_PATH_MSG XARGS_MSG"
 
 # --- helpers -----------------------------------------------------------------
 
