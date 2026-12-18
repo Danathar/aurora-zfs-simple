@@ -2260,6 +2260,7 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
         "2" "${PRE_STATUS}"
     assert_contains "and the refusal names the group: ${grouped}" "${PRE_ERR}" "ends a group"
 done
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for grouped in "{ git log --stdin; } <.env" \
     "( git log --stdin ) <.env" \
     "if true; then git log --stdin; fi <.env" \
@@ -2278,6 +2279,7 @@ done
 # stdin, here-strings, a group with no checked command, a redirection inside the
 # group on another command, a case pattern's paren, an array's values, and a
 # body line of a here-document that only looks like a closer.
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for grouped in "{ git diff HEAD; } 2>&1" \
     "( git log -1 ) >&2" \
     "( git log --stdin ) </dev/null" \
