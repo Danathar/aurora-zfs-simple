@@ -2313,6 +2313,15 @@ for execd in "exec >.env; git diff HEAD" \
     "trap 'exec >.env' DEBUG; git diff HEAD" \
     "trap 'exec >>.env' DEBUG; git diff HEAD" \
     "trap 'exec &>.env' DEBUG; git diff HEAD" \
+    "trap 'exec>.env' DEBUG; git diff HEAD" \
+    "trap 'exec >&.env' DEBUG; git diff HEAD" \
+    "trap 'exec>&.env' DEBUG; git diff HEAD" \
+    "trap 'exec >& .env' DEBUG; git diff HEAD" \
+    "trap 'true&&exec >.env' DEBUG; git diff HEAD" \
+    "trap 'true||exec >.env' DEBUG; git diff HEAD" \
+    "trap 'true|exec >.env' DEBUG; git diff HEAD" \
+    "eval 'exec>.env'; git diff HEAD" \
+    "eval 'true&&exec >&.env'; git diff HEAD" \
     "eval 'exec >.env'; git diff HEAD" \
     "exec 2>err.txt; git log -1"; do
     run_pre "$(pre_payload_for "${execd}")"
@@ -2330,6 +2339,10 @@ for execd in "a='exec <.env'; trap \"\$a\" DEBUG; git log --stdin" \
 done
 for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
     "trap 'exec 2>&1' DEBUG; git log -1" \
+    "trap 'exec >&2' DEBUG; git log -1" \
+    "trap 'exec >&-' DEBUG; git log -1" \
+    "trap 'exec>&2-' DEBUG; git log -1" \
+    "trap 'true&&exec >/dev/null' DEBUG; git log -1" \
     "trap 'echo bye' EXIT; git log -1" \
     "trap 'exec >.env' DEBUG; echo done" \
     "exec </dev/null; git log -1" \

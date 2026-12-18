@@ -2651,7 +2651,7 @@ EXEC_STDOUT_MSG='blocked: an exec in this string opens a file for writing (>FILE
 # Whether a command text, quotes already removed, holds an `exec` with an
 # input redirection from a path other than /dev/null. `<<`, `<<<` and `<&N`
 # open no path; a `(` or `)` ends the command as a `;` does.
-exec_word_re='(^|[[:space:]{!])exec([[:space:]]|$)'
+exec_word_re='(^|[[:space:]{!&|])exec([[:space:]<>&]|$)'
 exec_input_re='(^|[^<])[<][>]?[[:space:]]*([^[:space:]<>&]+)(.*)$'
 text_execs_an_input() {
   local text="$1" piece
@@ -2670,15 +2670,21 @@ text_execs_an_input() {
 # output redirection to a path other than /dev/null: the write twin of
 # text_execs_an_input, for the text of an eval or the action of a trap
 # (`trap 'exec >.env' DEBUG`). `>&N` and `>&-` open no path.
-exec_output_re='(&>>?|[0-9]*>[>|]?)[[:space:]]*([^[:space:]<>&|;()]+)(.*)$'
+exec_output_re='(&>>?|[0-9]*>[>|&]?)[[:space:]]*([^[:space:]<>&|;()]+)(.*)$'
+exec_fd_word_re='^([0-9]+-?|-)$'
 text_execs_an_output() {
-  local text="$1" piece
+  local text="$1" piece op word
   text="${text//[$';()']/$'\n'}"
   while IFS= read -r piece; do
     [[ "${piece}" =~ ${exec_word_re} ]] || continue
     while [[ "${piece}" =~ ${exec_output_re} ]]; do
-      [[ "${BASH_REMATCH[2]}" != /dev/null ]] && return 0
-      piece="${BASH_REMATCH[3]}"
+      op="${BASH_REMATCH[1]}" word="${BASH_REMATCH[2]}" piece="${BASH_REMATCH[3]}"
+      # `>&WORD` is a descriptor (`>&2`, `>&2-`, `>&-`) only for a number or -;
+      # any other word is a file, written as `>WORD` is.
+      if [[ "${op}" == *'>&' && "${word}" =~ ${exec_fd_word_re} ]]; then
+        continue
+      fi
+      [[ "${word}" != /dev/null ]] && return 0
     done
   done <<<"${text}"
   return 1
