@@ -1785,6 +1785,102 @@ for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
 done
 ((writing_redirect)) && refuse "${REDIRECT_MSG}"
 
+# A redirection written on a call of a shell function reaches the function's
+# body: bash applies it to every command the body runs. So `f() { git diff
+# HEAD; }; f >cosign.pub` truncates the trust anchor exactly as `git diff HEAD
+# >cosign.pub` does, and `f() { git log --stdin; }; f <.env` prints the
+# file's first line as `git log --stdin <.env` does (issue #605). The scan
+# above ties a redirection to the command it is written in, and that command
+# names `f`, not git, so all of these went through, `function f { ...; }`
+# spelling included. Telling which body runs git would mean finding where
+# each body ends and following the calls one function makes to another.
+# Instead, once the string defines a function (`NAME()`, `NAME ()`,
+# `function NAME`) and has a `git` word anywhere, a call of any function it
+# defines is held to the test a git invocation is held to: an output
+# redirection to a path is refused with REDIRECT_MSG, `>/dev/null` included
+# as for git, and a bare `<` that `redirection_reads_a_denied_path` refuses
+# is refused with GIT_STDIN_MSG. Descriptor forms, `</dev/null` and a
+# revision list inside the checkout are left alone, as for git. A function
+# with no git in it is over-refused when git runs elsewhere in the same
+# string, which only costs a command nothing needs. A redirection belongs to
+# the call when it is written in the same command, before or after the name,
+# or after the `)` or `}` that closes a `(...)` subshell or `{ ...; }` group
+# the call stands in (`{ f; } >.env`). A `$(...)` is a command of its own, as
+# above, and a backtick is read through, which can only over-refuse.
+func_names=' ' # the names this string defines as functions, space-separated
+func_git=0     # a `git` word stands somewhere in the string
+for ((idx = 0; idx < ${#words[@]}; idx++)); do
+  [[ "${kinds[idx]}" == word ]] || continue
+  [[ "${words[idx]}" == git ]] && func_git=1
+  ((${command_names[idx]:-0})) || continue
+  if [[ "${words[idx]}" == function && "${kinds[idx + 1]-}" == word ]]; then
+    func_names+="${words[idx + 1]} "
+  elif [[ "${kinds[idx + 1]-}" == sep && "${words[idx + 1]-}" == '(' &&
+    "${kinds[idx + 2]-}" == sep && "${words[idx + 2]-}" == ')' ]]; then
+    func_names+="${words[idx]} "
+  fi
+done
+if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
+  call_seen=0   # this command calls one of those functions
+  call_writes=0 # a redirection of this command opens a path for writing
+  call_reads=0  # a bare `<` of this command reads a path git may not be fed
+  call_stack=() # the outer command's state, while a `(...)` or `$(...)` is read
+  group_calls=() # per open `{`: 1 once a call stands inside it
+  for ((idx = 0; idx < ${#words[@]}; idx++)); do
+    case "${kinds[idx]}" in
+    sep)
+      call_word="${words[idx]}"
+      [[ "${call_word}" == '`' ]] && continue
+      ((call_seen && call_writes)) && refuse "${REDIRECT_MSG}"
+      ((call_seen && call_reads)) && refuse "${GIT_STDIN_MSG}"
+      # shellcheck disable=SC2016 # the literal `$(` is the separator's name
+      if [[ "${call_word}" == '(' || "${call_word}" == '$(' ]]; then
+        call_stack+=("${call_seen} ${call_writes} ${call_reads}")
+        call_seen=0
+        call_writes=0
+        call_reads=0
+        continue
+      fi
+      if [[ "${call_word}" == ')' || "${call_word}" == '$)' ]] && ((${#call_stack[@]})); then
+        call_inner=${call_seen}
+        read -r call_seen call_writes call_reads <<<"${call_stack[-1]}"
+        unset 'call_stack[-1]'
+        # A subshell's redirection is applied to the call inside it; a
+        # substitution's output is a word, not the call's.
+        [[ "${call_word}" == ')' ]] && ((call_inner)) && call_seen=1
+        continue
+      fi
+      call_seen=0
+      call_writes=0
+      call_reads=0
+      ;;
+    target)
+      redirection_writes_a_path "${redirects[idx]}" "${words[idx]}" && call_writes=1
+      redirection_reads_a_denied_path "${redirects[idx]}" "${words[idx]}" "${raw_words[idx]}" "${idx}" &&
+        call_reads=1
+      ;;
+    *)
+      # A `}` closes a group only where bash reads it as the reserved word,
+      # after a `;`, `&`, `|` or `)`; `echo }` is an argument.
+      if [[ "${words[idx]}" == '{' ]]; then
+        group_calls+=(0)
+      elif [[ "${words[idx]}" == '}' ]] && ((idx > 0 && ${#group_calls[@]})) &&
+        [[ "${kinds[idx - 1]}" == sep && "${words[idx - 1]}" == [\;\&\|\)] ]]; then
+        ((group_calls[-1])) && call_seen=1
+        unset 'group_calls[-1]'
+      elif ((${command_names[idx]:-0})) && [[ "${func_names}" == *" ${words[idx]} "* ]]; then
+        call_seen=1
+        for call_group in "${!group_calls[@]}"; do
+          group_calls[call_group]=1
+        done
+      fi
+      ;;
+    esac
+  done
+  ((call_seen && call_writes)) && refuse "${REDIRECT_MSG}"
+  ((call_seen && call_reads)) && refuse "${GIT_STDIN_MSG}"
+fi
+
 # The same write, reached by the allow-listed commands that are not git.
 #
 # Everything above is scoped to a `git` word (and the operand tests to a

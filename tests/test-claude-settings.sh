@@ -1686,6 +1686,60 @@ for fedok in "git log --stdin <revs.txt" \
         "0" "${PRE_STATUS}"
 done
 
+# 8d''''. a redirection on a call of a shell function reaches its body (issue
+# #605): bash applies it to every command the body runs, so `f() { git diff
+# HEAD; }; f >.env` writes the diff into .env exactly as `git diff HEAD
+# >.env` does, and `f() { git log --stdin; }; f <.env` feeds git the file.
+# The call names `f`, not git, so all three went through. Once the string
+# defines a function and has a git word, a call of one of its functions is
+# held to the git tests; `>/dev/null` is refused as it is for git.
+for called in 'f() { git diff HEAD; }; f >.env' \
+    'function f { git diff HEAD; }; f >.env' \
+    'function f() { git diff HEAD; }; f >cosign.pub' \
+    'f () { git log -p; }; f >>.env' \
+    'f(){ git show HEAD;};f>cosign.pub' \
+    'f() { git diff HEAD; }; >.env f' \
+    'f() { git diff HEAD; }; f 2>&1 >.env' \
+    'f() { git diff HEAD; }; f >/dev/null' \
+    'f() { git diff HEAD; }; { f; } >.env' \
+    'f() { git diff HEAD; }; ( f ) >.env' \
+    'g() { git diff HEAD; }; f() { g; }; f >.env' \
+    'f() { git diff HEAD; }; git status; f >.env'; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal says to read stdout instead: ${called}" \
+        "${PRE_ERR}" "read that instead"
+done
+for called in 'f() { git log --stdin; }; f <.env' \
+    'function f { git log --stdin; }; f <.env' \
+    'f() { git show --stdin; }; f 0<cosign.key' \
+    'f() { git log --stdin; }; <.env f' \
+    'f() { git log --stdin; }; f < /etc/shadow'; do
+    run_pre "$(pre_payload_for "${called}")"
+    assert_eq "a file fed to a call of a git-running function is refused: ${called}" \
+        "2" "${PRE_STATUS}"
+    assert_contains "and the refusal names the read: ${called}" \
+        "${PRE_ERR}" "take revisions from standard input"
+done
+# A function with no git in the string, a call with no redirection or with a
+# descriptor form, and an input git may read, are left alone.
+for calledok in 'f() { echo hi; }; f >out' \
+    'function f { echo hi; }; f >out' \
+    'f() { git diff HEAD; }; f' \
+    'f() { git diff HEAD; }; f 2>&1' \
+    'f() { git diff HEAD; }; f 2>&1 | jq .' \
+    'f() { git diff HEAD; }; f >&2' \
+    'f() { git log --stdin; }; f </dev/null' \
+    'f() { git log --stdin; }; f <revs.txt' \
+    'f() { git log --stdin; }; f <<<HEAD' \
+    'f() { git diff HEAD; }; f | jq . >out' \
+    'f() { git diff HEAD; }; f; echo x >out'; do
+    run_pre "$(pre_payload_for "${calledok}")"
+    assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
+        "0" "${PRE_STATUS}"
+done
+
 # 8e. the settings file records the decision, next to the one for git diff.
 SHELLCHECK_NOTE="$(jq -r '._note_shellcheck // ""' "${SETTINGS}")"
 assert_contains "the note names what shellcheck prints" \
