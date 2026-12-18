@@ -72,3 +72,25 @@
 # any of them and no other line of the hook reads them, so without it they
 # only outlive the call; no value any line reads changes.
 .claude/hooks/gate-git-diff.sh	delete	local eval_text rest_text rest_depth eval_tick eval_subst
+#
+# The function-call scan (#605). Four edits there change nothing a test can
+# observe, and one more is the line already being `:`:
+#   - `newline_seps=()` and `call_stack=()` only start two arrays empty. An
+#     unset array reads as empty at every use (`${newline_seps[i]:-0}`,
+#     `${#call_stack[@]}`), so deleting the line changes no value read.
+#   - The `:` under the optional `(` before a case pattern is the branch's
+#     whole body; replacing it with `:` is the same text.
+#   - `case_st=''` after a `(` or `$(` is pushed, and `unset 'call_stack[-1]'`
+#     after one is popped, are the two lines whose edit changes only state that
+#     is rewritten before any line reads it: the saved case_st reaches a reader
+#     only through a `case`, `in` or `esac` word, and call_any is set again by
+#     the call that closes the group. No input found whose verdict differs:
+#     about 9,000 generated commands that `bash -n` accepts, nested `$(...)`
+#     in a case word and in a pattern, and a stale `in` after the group (the
+#     one spelling that reads a leftover state) all gave the same exit status
+#     with the line deleted as with it.
+.claude/hooks/gate-git-diff.sh	delete	newline_seps=() # 1 at each `;` that is a newline, which is not half of a `;;`
+.claude/hooks/gate-git-diff.sh	delete	call_stack=() # the outer command's state, while a `(...)` or `$(...)` is read
+.claude/hooks/gate-git-diff.sh	delete	: # the optional `(` before a case pattern opens nothing
+.claude/hooks/gate-git-diff.sh	delete	case_st=''
+.claude/hooks/gate-git-diff.sh	delete	unset 'call_stack[-1]'

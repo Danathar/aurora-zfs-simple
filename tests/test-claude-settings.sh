@@ -1693,6 +1693,20 @@ done
 # The call names `f`, not git, so all three went through. Once the string
 # defines a function and has a git word, a call of one of its functions is
 # held to the git tests; `>/dev/null` is refused as it is for git.
+#
+# The last rows pin the keyword and clause tracking against the edits
+# tests/mutation-check.sh makes to it. Each leaves the tracker in a state that
+# loses the call before the closing `)` unless the line under test is right:
+#   - `time -p case` / `time -- case`: the flag after `time` keeps `case` at a
+#     keyword position; `env -p case`, `echo -- case` and a redirection ahead
+#     of `case` (`>out case`) do not, so the `case` there is only a word.
+#   - `case x in x) echo; ( f ) >.env`: a `;` that is not half of a `;;` leaves
+#     the clause open, so the `(` after it still opens a subshell.
+#   - `echo;; ( f )`: a `;;` with no case open ends no clause. Bash rejects it;
+#     the hook reads text bash would reject and must still refuse the call.
+#   - `function esac { ...; }; esac >.env`: an `esac` with no case open is the
+#     name of a function being called, not the end of a case (bash rejects the
+#     spelling too).
 # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for called in 'f() { git diff HEAD; }; f >.env' \
     'function f { git diff HEAD; }; f >.env' \
@@ -1750,7 +1764,17 @@ for called in 'f() { git diff HEAD; }; f >.env' \
 esac
 ( f ) >.env' \
     'f() { git diff HEAD; }; ( case x in esac|y) echo;; esac; f ) >.env' \
-    'f() { git diff HEAD; }; { case x in x) echo;; esac; f; } >.env'; do
+    'f() { git diff HEAD; }; { case x in x) echo;; esac; f; } >.env' \
+    'f() { git diff HEAD; }; ( time -p case x in x) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( time -- case x in x) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( env -p case x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( echo -- case x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( >out case x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( 2>&1 case x in; f ) >.env' \
+    'f() { git diff HEAD; }; case x in x) echo; ( f ) >.env;; esac' \
+    'f() { git diff HEAD; }; echo;; ( f ) >.env' \
+    'function esac { git diff HEAD; }; esac >.env' \
+    'function esac { git diff HEAD; }; ( echo ); esac >.env'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
