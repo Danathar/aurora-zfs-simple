@@ -8,3 +8,7 @@ _build-*/**
 # Per-machine Claude Code settings. Anything meant to be shared belongs in a
 # tracked file, not this one.
 .claude/settings.local.json
+
+# Python bytecode from local test runs.
+__pycache__/
+*.pyc
