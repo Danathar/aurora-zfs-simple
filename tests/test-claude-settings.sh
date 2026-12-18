@@ -2248,6 +2248,10 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
     "{ git diff HEAD; } 2>cosign.pub" \
     "{ git diff HEAD; } >>cosign.pub" \
     "{ git diff HEAD; } &>cosign.pub" \
+    'echo $( ( git diff HEAD ) >.env )' \
+    'echo $( ( ( git diff HEAD ) ) >.env )' \
+    "for ((i=0;i<1;i++)) { git diff HEAD; } >cosign.pub" \
+    "for ((i=0;i<1;i++)); { git diff HEAD; } >cosign.pub" \
     "bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub" \
     "(shellcheck tests/run-tests.sh) >cosign.pub" \
     "{ podman images; } >cosign.pub"; do
@@ -2261,6 +2265,8 @@ for grouped in "{ git log --stdin; } <.env" \
     "if true; then git log --stdin; fi <.env" \
     "coproc { git log --stdin; } <.env" \
     "( git log --stdin ) <cosign.key" \
+    'x=$( ( git log --stdin ) <.env )' \
+    "for ((i=0;i<1;i++)) { git log --stdin; } <.env" \
     "( git log --stdin ) </etc/passwd" \
     "case x in x) git log --stdin;; (esac) :;; esac <.env"; do
     run_pre "$(pre_payload_for "${grouped}")"
@@ -2283,6 +2289,9 @@ for grouped in "{ git diff HEAD; } 2>&1" \
     "case x in (x) git log -1;; esac" \
     "git log -1; ( echo x ) >out" \
     "x=(a b); git log -1" \
+    'echo $( ( git diff HEAD ) 2>&1 )' \
+    "for ((i=0;i<1;i++)) { git diff HEAD; }; echo hi >out" \
+    "for ((i=0;i<1;i++)); do { git diff HEAD; }; done; echo hi >out" \
     "cat <<EOF >out
 }
 EOF

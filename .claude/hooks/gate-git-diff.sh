@@ -2422,7 +2422,7 @@ GROUPED_REDIRECT_MSG='blocked: an output redirection (>, >>, >|, &>, &>>, N>, >&
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
 GROUPED_STDIN_MSG='blocked: an input redirection (<FILE) is written after the `}`, `)`, `fi`, `done` or `esac` that ends a group holding a git command, and bash hands that file to every command inside the group on standard input, so git reads it exactly as it would with the redirection written on the command itself: `( git log --stdin ) <.env` prints the first line of the file as a bad revision, past the Read(...) deny rules in .claude/settings.json. The target is held to the test a < on git itself is: inside the working tree, not a secret-shaped name, and spelled out. </dev/null, a here-document or here-string (<<, <<<) and a descriptor form (<&0) are not affected.'
 
-group_kinds=()  # per open group: `{`, `(`, if, for, while, until, select, case, or `$` for a substitution
+group_kinds=()  # per open group: `{`, `for{` (a for ((...)) body's brace), `(`, if, for, while, until, select, case, or `$` for a substitution
 group_starts=() # the entry that opened it
 group_writes=() # 1 once git or a gated prefix runs inside it
 group_reads=()  # 1 once git runs inside it
@@ -2463,9 +2463,12 @@ pop_group() {
 group_command=1  # the next word stands where a command name does
 group_function=0 # `function` was just read: the next word is the definition's name
 group_time=0     # the word just read is `time`, or its `-p`
+for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   after_group_time=${group_time}
   group_time=0
+  was_for_brace_pending=${for_brace_pending}
+  [[ "${kinds[idx]}" == word ]] && for_brace_pending=0
   if ((${gated_words[idx]:-0})); then
     for ((g = 0; g < ${#group_kinds[@]}; g++)); do
       group_writes[g]=1
@@ -2510,8 +2513,16 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       group_command=1
       ;;
     '$)')
-      pop_group '$'
-      closed_kind=''
+      if [[ "${top_kind}" == '(' ]]; then
+        # The split counts only `$(`, so the `)` of a subshell written
+        # directly inside one (`$( ( git diff HEAD ) >.env )`) arrives as
+        # `$)`. It ends that subshell, and a redirection after it is the
+        # subshell's: keep what it was in `closed_*` as a `)` would.
+        pop_group '('
+      else
+        pop_group '$'
+        closed_kind=''
+      fi
       group_command=0
       ;;
     ')')
@@ -2521,6 +2532,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         group_command=0
         if [[ "${closed_kind}" == '$' ]]; then
           closed_kind=''
+        elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
+          # The `))` that ends a `for ((...))` header: the body, a `do` or a
+          # `{` (optionally after a `;`), follows where a command name stands.
+          closed_kind=''
+          group_command=1
+          for_brace_pending=1
         elif ((top_start == idx - 1)); then
           # `name()`: the function's compound body follows.
           closed_kind=''
@@ -2562,9 +2579,20 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     group_command=1
   elif ((group_command)); then
     case "${raw}" in
-    '{') push_group '{' "${idx}" ;;
+    '{')
+      if ((was_for_brace_pending)); then
+        push_group 'for{' "${idx}" # `for ((...)) { ...; }`: this brace ends the for too
+      else
+        push_group '{' "${idx}"
+      fi
+      ;;
     '}')
-      pop_group '{'
+      pop_group '{ for{'
+      if [[ "${closed_kind}" == 'for{' ]]; then
+        # The body's brace closes the `for` opened before it; the for group
+        # has seen the same commands, and its redirections are the body's.
+        pop_group for
+      fi
       group_command=0
       ;;
     if | while | until) push_group "${raw}" "${idx}" ;;
