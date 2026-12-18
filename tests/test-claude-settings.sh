@@ -1693,6 +1693,7 @@ done
 # The call names `f`, not git, so all three went through. Once the string
 # defines a function and has a git word, a call of one of its functions is
 # held to the git tests; `>/dev/null` is refused as it is for git.
+# shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for called in 'f() { git diff HEAD; }; f >.env' \
     'function f { git diff HEAD; }; f >.env' \
     'function f() { git diff HEAD; }; f >cosign.pub' \
