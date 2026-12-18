@@ -1916,7 +1916,14 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
       elif [[ "${case_st: -1}" == s && "${raw_words[idx]}" == in ]]; then
         case_st="${case_st%?}p"
       elif [[ "${raw_words[idx]}" == esac && "${words[idx]}" == esac && -n "${case_st}" ]] &&
-        ((${command_names[idx]:-0})) && at_keyword_position "${idx}"; then
+        { { ((${command_names[idx]:-0})) && at_keyword_position "${idx}"; } ||
+          # An empty `case x in esac` closes with the `esac` that follows `in`
+          # directly: bash reads it as the reserved word there, and an `esac`
+          # taken for a pattern left the case open for the rest of the string.
+          # Followed by `)` or `|` it is still the pattern `esac`, as before.
+          [[ "${case_st: -1}" == p && "${kinds[idx - 1]-}" == word &&
+          "${raw_words[idx - 1]-}" == in && ! ("${kinds[idx + 1]-}" == sep &&
+          "${words[idx + 1]-}" == [\)\|]) ]]; }; then
         case_st="${case_st%?}"
       elif ((${command_names[idx]:-0})) && [[ "${func_names}" == *" ${words[idx]} "* ]]; then
         call_seen=1

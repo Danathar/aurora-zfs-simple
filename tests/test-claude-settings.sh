@@ -1743,6 +1743,12 @@ for called in 'f() { git diff HEAD; }; f >.env' \
     'f() { git diff HEAD; }; ( "case" x in; f ) >.env' \
     'f() { git diff HEAD; }; ( case x in x) env esac;; y) echo;; esac; f ) >.env' \
     'f() { git diff HEAD; }; ( case x in esac) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; case x in esac; ( f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in esac; f ) >.env' \
+    'f() { git diff HEAD; }; case x in
+esac
+( f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in esac|y) echo;; esac; f ) >.env' \
     'f() { git diff HEAD; }; { case x in x) echo;; esac; f; } >.env'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
