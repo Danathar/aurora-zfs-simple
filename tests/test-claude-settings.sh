@@ -1704,7 +1704,20 @@ for called in 'f() { git diff HEAD; }; f >.env' \
     'f() { git diff HEAD; }; { f; } >.env' \
     'f() { git diff HEAD; }; ( f ) >.env' \
     'g() { git diff HEAD; }; f() { g; }; f >.env' \
-    'f() { git diff HEAD; }; git status; f >.env'; do
+    'f() { git diff HEAD; }; git status; f >.env' \
+    'f() { git diff HEAD; }; f >.env; echo done' \
+    'f() { git diff HEAD; }; f >.env && echo done' \
+    'f() { git diff HEAD; }; echo a; f >.env; echo done' \
+    'f() { git diff HEAD; }; ( f >.env ); echo done' \
+    'f() { git diff HEAD; }; ( ( f ) ) >.env' \
+    'f() { git diff HEAD; }; ( f; echo ) >.env' \
+    'f() { git diff HEAD; }; ( ( f ); echo ) >.env' \
+    'f() { git diff HEAD; }; ( echo; f ) >.env' \
+    'f() { git diff HEAD; }; { f; echo; } >.env' \
+    'f() { git diff HEAD; }; { echo; f; } >.env' \
+    'f() { git diff HEAD; }; { { f; }; echo; } >.env' \
+    'f() { git diff HEAD; }; { { echo; }; f; } >.env' \
+    'f() { git diff HEAD; }; echo $(f >.env)'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1715,7 +1728,11 @@ for called in 'f() { git log --stdin; }; f <.env' \
     'function f { git log --stdin; }; f <.env' \
     'f() { git show --stdin; }; f 0<cosign.key' \
     'f() { git log --stdin; }; <.env f' \
-    'f() { git log --stdin; }; f < /etc/shadow'; do
+    'f() { git log --stdin; }; f < /etc/shadow' \
+    'f() { git log --stdin; }; f <.env; echo done' \
+    'f() { git log --stdin; }; ( f <.env ); echo done' \
+    'f() { git log --stdin; }; ( f; echo ) <.env' \
+    'f() { git log --stdin; }; { f; echo; } <.env'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a file fed to a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1734,7 +1751,18 @@ for calledok in 'f() { echo hi; }; f >out' \
     'f() { git log --stdin; }; f <revs.txt' \
     'f() { git log --stdin; }; f <<<HEAD' \
     'f() { git diff HEAD; }; f | jq . >out' \
-    'f() { git diff HEAD; }; f; echo x >out'; do
+    'f() { git diff HEAD; }; f; echo x >out' \
+    'f() { git diff HEAD; }; ( f ); echo x >out' \
+    'f() { git diff HEAD; }; ( f; echo ) | jq . >out' \
+    'f() { git diff HEAD; }; ( echo hi ) >out' \
+    'f() { git diff HEAD; }; ( echo hi ) >out; f' \
+    'f() { git diff HEAD; }; f; ( echo hi ) >out' \
+    'f() { git diff HEAD; }; { echo hi; } >out; f' \
+    'f() { git diff HEAD; }; { f; }; echo x >out' \
+    'f() { git diff HEAD; }; { f; } && echo x >out' \
+    'f() { git diff HEAD; }; { echo hi; }; f; echo x >out' \
+    'f() { git diff HEAD; }; echo } >out; f' \
+    'f() { git diff HEAD; }; f | cat >out'; do
     run_pre "$(pre_payload_for "${calledok}")"
     assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
         "0" "${PRE_STATUS}"

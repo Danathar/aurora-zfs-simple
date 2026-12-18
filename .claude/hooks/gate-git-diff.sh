@@ -1824,6 +1824,7 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
   call_seen=0   # this command calls one of those functions
   call_writes=0 # a redirection of this command opens a path for writing
   call_reads=0  # a bare `<` of this command reads a path git may not be fed
+  call_any=0    # a call stood anywhere in the `(...)` being read, past a `;`
   call_stack=() # the outer command's state, while a `(...)` or `$(...)` is read
   group_calls=() # per open `{`: 1 once a call stands inside it
   for ((idx = 0; idx < ${#words[@]}; idx++)); do
@@ -1835,19 +1836,24 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
       ((call_seen && call_reads)) && refuse "${GIT_STDIN_MSG}"
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
       if [[ "${call_word}" == '(' || "${call_word}" == '$(' ]]; then
-        call_stack+=("${call_seen} ${call_writes} ${call_reads}")
+        call_stack+=("${call_seen} ${call_writes} ${call_reads} ${call_any}")
+        call_any=0
         call_seen=0
         call_writes=0
         call_reads=0
         continue
       fi
       if [[ "${call_word}" == ')' || "${call_word}" == '$)' ]] && ((${#call_stack[@]})); then
-        call_inner=${call_seen}
-        read -r call_seen call_writes call_reads <<<"${call_stack[-1]}"
+        call_inner=${call_any}
+        read -r call_seen call_writes call_reads call_any <<<"${call_stack[-1]}"
         unset 'call_stack[-1]'
-        # A subshell's redirection is applied to the call inside it; a
-        # substitution's output is a word, not the call's.
-        [[ "${call_word}" == ')' ]] && ((call_inner)) && call_seen=1
+        # A subshell's redirection is applied to the call inside it, wherever
+        # in the subshell it stands (`( f; echo ) >.env`); a substitution's
+        # output is a word, not the call's.
+        if [[ "${call_word}" == ')' ]] && ((call_inner)); then
+          call_seen=1
+          call_any=1
+        fi
         continue
       fi
       call_seen=0
@@ -1870,6 +1876,7 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
         unset 'group_calls[-1]'
       elif ((${command_names[idx]:-0})) && [[ "${func_names}" == *" ${words[idx]} "* ]]; then
         call_seen=1
+        call_any=1
         for call_group in "${!group_calls[@]}"; do
           group_calls[call_group]=1
         done
