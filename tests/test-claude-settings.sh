@@ -1707,6 +1707,9 @@ done
 #   - `function esac { ...; }; esac >.env`: an `esac` with no case open is the
 #     name of a function being called, not the end of a case (bash rejects the
 #     spelling too).
+#   - `eval 'f >.env'` and the other spellings of it: `eval` runs its text with
+#     the definitions in force, but the hook reads that text alone, so the
+#     definitions are put in front of it, running git, before it is read.
 # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for called in 'f() { git diff HEAD; }; f >.env' \
     'function f { git diff HEAD; }; f >.env' \
@@ -1774,7 +1777,13 @@ esac
     'f() { git diff HEAD; }; case x in x) echo; ( f ) >.env;; esac' \
     'f() { git diff HEAD; }; echo;; ( f ) >.env' \
     'function esac { git diff HEAD; }; esac >.env' \
-    'function esac { git diff HEAD; }; ( echo ); esac >.env'; do
+    'function esac { git diff HEAD; }; ( echo ); esac >.env' \
+    'f() { git diff HEAD; }; eval '"'"'f >.env'"'"'' \
+    'f() { git diff HEAD; }; eval "f >.env"' \
+    'f() { git diff HEAD; }; eval f \>.env' \
+    'f() { git diff HEAD; }; eval '"'"'f'"'"' >.env' \
+    'f() { git diff HEAD; }; eval '"'"'git status; f >.env'"'"'' \
+    'function f { git diff HEAD; }; eval '"'"'f >cosign.pub'"'"''; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1789,7 +1798,8 @@ for called in 'f() { git log --stdin; }; f <.env' \
     'f() { git log --stdin; }; f <.env; echo done' \
     'f() { git log --stdin; }; ( f <.env ); echo done' \
     'f() { git log --stdin; }; ( f; echo ) <.env' \
-    'f() { git log --stdin; }; { f; echo; } <.env'; do
+    'f() { git log --stdin; }; { f; echo; } <.env' \
+    'f() { git log --stdin; }; eval '"'"'f <.env'"'"''; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a file fed to a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1833,7 +1843,9 @@ for calledok in 'f() { echo hi; }; f >out' \
     'f() { git diff HEAD; }; ( case x in x) echo;; esac ) >out; f' \
     'f() { git diff HEAD; }; ( case x in x) echo hi;; esac; echo ) >out' \
     'f() { git diff HEAD; }; ( case x in x) echo;; esac ); f 2>&1' \
-    'f() { git diff HEAD; }; f; ( case x in x) echo;; esac ) >out'; do
+    'f() { git diff HEAD; }; f; ( case x in x) echo;; esac ) >out' \
+    'f() { echo hi; }; eval '"'"'f >out'"'"'' \
+    'f() { git diff HEAD; }; eval f'; do
     run_pre "$(pre_payload_for "${calledok}")"
     assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
         "0" "${PRE_STATUS}"

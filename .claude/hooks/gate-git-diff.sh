@@ -1827,6 +1827,7 @@ at_keyword_position() {
 # above, and a backtick is read through, which can only over-refuse.
 func_names=' ' # the names this string defines as functions, space-separated
 func_git=0     # a `git` word stands somewhere in the string
+func_prefix='' # a definition of each, put ahead of a text read on its own
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   [[ "${kinds[idx]}" == word ]] || continue
   [[ "${words[idx]}" == git ]] && func_git=1
@@ -1839,6 +1840,14 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   fi
 done
 if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
+  # `eval 'f >.env'` hands the shell a text that is read alone, where `f` is
+  # not defined and the pass above would see no call. That text is read with
+  # a definition of each function, running git, in front of it (see
+  # `refuse_if_refused_alone`).
+  read -r -a call_names <<<"${func_names}"
+  for call_name in "${call_names[@]}"; do
+    [[ "${call_name}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] && func_prefix+="${call_name}() { git status; }; "
+  done
   call_seen=0   # this command calls one of those functions
   call_writes=0 # a redirection of this command opens a path for writing
   call_reads=0  # a bare `<` of this command reads a path git may not be fed
@@ -3852,6 +3861,20 @@ names_gated_command() {
   return 1
 }
 
+# Whether a command string holds a call of a function the whole string
+# defines, a word of its own: the text `eval` runs that names one is read
+# alone with the definitions in front of it, as one that names git is read.
+mentions_function_call() {
+  [[ -n "${func_prefix}" ]] || return 1
+  local spelled=" ${1//[^A-Za-z0-9_.-]/ } " call_name
+  local -a call_names
+  read -r -a call_names <<<"${func_names}"
+  for call_name in "${call_names[@]}"; do
+    [[ "${spelled}" == *" ${call_name} "* ]] && return 0
+  done
+  return 1
+}
+
 # Whether a command string names one of them, so that reading it could
 # refuse anything: a string that names none is not read. Every character that
 # cannot be part of a name counts as a boundary, a quote mark included, so
@@ -3980,7 +4003,7 @@ expands_to_gated_command() {
 # refuses too.
 refuse_if_refused_alone() {
   local program="$1" inner="$2" reason status
-  reason="$(jq -nc --arg c "${inner}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+  reason="$(jq -nc --arg c "${func_prefix}${inner}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)"
   status=$?
   ((status == 0)) && return 0
@@ -4287,7 +4310,7 @@ unlisted_program_refusal() {
       *) rest_text+="${words[pos]} " ;;
       esac
     done
-    if [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
+    if [[ -n "${eval_text}" ]] && { mentions_gated_command "${rest_text}" || mentions_function_call "${eval_text}"; }; then
       refuse_if_refused_alone "${program}" "${eval_text}${rest_text% }"
     fi
   fi
