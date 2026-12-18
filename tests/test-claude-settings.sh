@@ -1721,7 +1721,29 @@ for called in 'f() { git diff HEAD; }; f >.env' \
     'f() { git diff HEAD; }; f `echo` >.env' \
     'f() ( git diff HEAD ) >.env; f' \
     'function f { git diff HEAD; }; case x in x) f >out ;; esac' \
-    'f() ( git diff HEAD ); }; f >out'; do
+    'f() ( git diff HEAD ); }; f >out' \
+    'f() { git diff HEAD; }; ( case x in x) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( f; case x in x) echo;; esac ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) f;; esac ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) echo;; y) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x|y) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in (x) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) echo;& y) echo;;& z) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) case y in y) echo;; esac;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) ( echo );; y) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) echo a;
+ f ) >.env' \
+    'f() { git diff HEAD; }; ( case x
+ in x) echo
+ ;; y) echo
+ ;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( if true; then case x in x) echo;; esac; fi; f ) >.env' \
+    'f() { git diff HEAD; }; ( env case x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( echo { case x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( "case" x in; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in x) env esac;; y) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; ( case x in esac) echo;; esac; f ) >.env' \
+    'f() { git diff HEAD; }; { case x in x) echo;; esac; f; } >.env'; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a git-running function is refused: ${called}" \
         "2" "${PRE_STATUS}"
@@ -1776,7 +1798,11 @@ for calledok in 'f() { echo hi; }; f >out' \
     'git status; echo function f; f >out' \
     'git log -1; echo foo; foo >out' \
     'git log -1; ls; ls >out' \
-    'git status; f() ( echo hi >out )'; do
+    'git status; f() ( echo hi >out )' \
+    'f() { git diff HEAD; }; ( case x in x) echo;; esac ) >out; f' \
+    'f() { git diff HEAD; }; ( case x in x) echo hi;; esac; echo ) >out' \
+    'f() { git diff HEAD; }; ( case x in x) echo;; esac ); f 2>&1' \
+    'f() { git diff HEAD; }; f; ( case x in x) echo;; esac ) >out'; do
     run_pre "$(pre_payload_for "${calledok}")"
     assert_eq "a call of a function with no redirection git is refused is left alone: ${calledok}" \
         "0" "${PRE_STATUS}"

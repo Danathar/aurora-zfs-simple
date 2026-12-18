@@ -546,6 +546,7 @@ array_opens=() # 1 at the `(` of an array assignment (`x=(...)`)
 body_flags=()  # per entry: 1 for a word of a here-document body, which is text
 sep_offsets=() # per entry: where a separator stands in the string; -1 for a word
 in_body=0      # the character being read is inside a body, its closing newline too
+newline_seps=() # 1 at each `;` that is a newline, which is not half of a `;;`
 raw_word=''
 raw_quote=''
 raw_escaped=0
@@ -915,6 +916,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
     ;;
   $'\n')
     push_sep ';'
+    newline_seps[${#words[@]} - 1]=1
     ((${#heredoc_delims[@]} && heredoc_end < 0)) && open_heredocs
     ;;
   '#')
@@ -1785,6 +1787,22 @@ for ((idx = 0; idx < ${#raw_words[@]}; idx++)); do
 done
 ((writing_redirect)) && refuse "${REDIRECT_MSG}"
 
+# Whether word `$1` stands where bash reads a reserved word: first in the
+# string, after a separator, or after only keywords that take a command
+# (`{`, `!`, `then`, `time -p`, ...). `env case` and `echo { case` do not.
+at_keyword_position() {
+  local j=$(($1 - 1))
+  while ((j >= 0)) && [[ "${kinds[j]}" == word ]]; do
+    case "${raw_words[j]}" in
+    '{' | '!' | if | then | else | elif | do | while | until | time | coproc) ;;
+    -p | --) [[ "${raw_words[j - 1]-}" == time ]] || return 1 ;;
+    *) return 1 ;;
+    esac
+    j=$((j - 1))
+  done
+  ((j < 0)) || [[ "${kinds[j]}" == sep ]]
+}
+
 # A redirection written on a call of a shell function reaches the function's
 # body: bash applies it to every command the body runs. So `f() { git diff
 # HEAD; }; f >cosign.pub` truncates the trust anchor exactly as `git diff HEAD
@@ -1826,6 +1844,8 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
   call_reads=0  # a bare `<` of this command reads a path git may not be fed
   call_any=0    # a call stood anywhere in the `(...)` being read, past a `;`
   call_stack=() # the outer command's state, while a `(...)` or `$(...)` is read
+  case_st=''    # per open `case` at this level, last = innermost: s = before its
+  #               `in`, p = reading a pattern, b = reading a clause's commands
   group_calls=() # per open `{`: 1 once a call stands inside it
   for ((idx = 0; idx < ${#words[@]}; idx++)); do
     case "${kinds[idx]}" in
@@ -1835,14 +1855,25 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
       ((call_seen && call_writes)) && refuse "${REDIRECT_MSG}"
       ((call_seen && call_reads)) && refuse "${GIT_STDIN_MSG}"
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
-      if [[ "${call_word}" == '(' || "${call_word}" == '$(' ]]; then
+      if [[ "${case_st: -1}" == p && "${call_word}" == '(' ]]; then
+        : # the optional `(` before a case pattern opens nothing
+      elif [[ "${case_st: -1}" == p && "${call_word}" == ')' ]]; then
+        # The `)` ending a case pattern closes no `(`: popping the stack for
+        # it left the subshell's own `)` to find the stack empty, so
+        # `( case x in x) echo;; esac; f ) >.env` lost the call before it.
+        case_st="${case_st%?}b"
+      elif [[ "${call_word}" == '(' || "${call_word}" == '$(' ]]; then
         # The state the outer command had is kept for the `)`; the reset every
-        # other separator ends with then gives the inside a clean start.
-        call_stack+=("${call_seen} ${call_writes} ${call_reads} ${call_any}")
+        # other separator ends with then gives the inside a clean start. The
+        # open cases are kept the same way: a case is closed by its own `esac`
+        # at the level it was opened.
+        call_stack+=("${call_seen} ${call_writes} ${call_reads} ${call_any} ${case_st:--}")
         call_any=0
+        case_st=''
       elif [[ "${call_word}" == ')' || "${call_word}" == '$)' ]] && ((${#call_stack[@]})); then
         call_inner=${call_any}
-        read -r call_seen call_writes call_reads call_any <<<"${call_stack[-1]}"
+        read -r call_seen call_writes call_reads call_any case_st <<<"${call_stack[-1]}"
+        [[ "${case_st}" == - ]] && case_st=''
         unset 'call_stack[-1]'
         # A subshell's redirection is applied to the call inside it, wherever
         # in the subshell it stands (`( f; echo ) >.env`); a substitution's
@@ -1852,6 +1883,14 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
           call_any=1
         fi
         continue
+      fi
+      # `;;`, `;&` and `;;&` end a clause, and the next thing read is a
+      # pattern. Each starts with two separators in a row, `;` then `;` or
+      # `&`; a `;` and a newline are not one.
+      if [[ "${call_word}" == ';' && "${case_st: -1}" == b ]] &&
+        ((!${newline_seps[idx]:-0})) && [[ "${kinds[idx + 1]-}" == sep &&
+        "${words[idx + 1]-}" == [\;\&] ]] && ((!${newline_seps[idx + 1]:-0})); then
+        case_st="${case_st%?}p"
       fi
       call_seen=0
       call_writes=0
@@ -1871,6 +1910,14 @@ if ((func_git)) && [[ "${func_names}" != ' ' ]]; then
         [[ "${kinds[idx - 1]}" == sep && "${words[idx - 1]}" == [\;\&\|\)] ]]; then
         ((group_calls[-1])) && call_seen=1
         unset 'group_calls[-1]'
+      elif [[ "${raw_words[idx]}" == case && "${words[idx]}" == case ]] &&
+        ((${command_names[idx]:-0})) && at_keyword_position "${idx}"; then
+        case_st+=s
+      elif [[ "${case_st: -1}" == s && "${raw_words[idx]}" == in ]]; then
+        case_st="${case_st%?}p"
+      elif [[ "${raw_words[idx]}" == esac && "${words[idx]}" == esac && -n "${case_st}" ]] &&
+        ((${command_names[idx]:-0})) && at_keyword_position "${idx}"; then
+        case_st="${case_st%?}"
       elif ((${command_names[idx]:-0})) && [[ "${func_names}" == *" ${words[idx]} "* ]]; then
         call_seen=1
         call_any=1
