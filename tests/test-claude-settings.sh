@@ -2240,6 +2240,14 @@ done
 # `$(` stands where a command name does; a `$)` ends only its own `$(`; a
 # reserved word after `coproc` is not its NAME; and a here-document body that
 # a `;` and a `:` push past the body's own entries still closes nothing.
+# The rows after the here-document one pin more of the same reading (#610):
+# the first word of a case clause's body stands where a command name does; a
+# `;;` before the case's `in`, or a single `;` inside a clause, does not end
+# a clause; a word before `in` is not yet a pattern, so an `esac` there closes
+# nothing; an `esac` after a quoted `(` word is still the case's end; a
+# function name read after a `)` is still followed by its body; an `esac`
+# where a command name stands ends a clause written without `;;`; and a second
+# `-p` after `time` is still time's option.
 # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for grouped in "{ git diff HEAD; } >cosign.pub" \
     "( git diff HEAD ) >cosign.pub" \
@@ -2280,7 +2288,15 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
     "{ git diff HEAD; :; cat <<EOF
 }
 EOF
-} >cosign.pub"; do
+} >cosign.pub" \
+    "case x in x) { git diff HEAD; } >cosign.pub;; esac" \
+    "case x ;; esac in x) git diff HEAD;; esac >out" \
+    "case x in x) echo; { git diff HEAD; } >out;; esac" \
+    "case x esac in x) git diff HEAD;; esac >out" \
+    "case x in x) git diff HEAD;; '(' esac >out" \
+    "function ) { { git diff HEAD; } >out" \
+    "case x in x) git diff HEAD; esac >out" \
+    "time -p -p { git diff HEAD; } >cosign.pub"; do
     run_pre "$(pre_payload_for "${grouped}")"
     assert_eq "an output redirection after a group around a checked command is refused: ${grouped}" \
         "2" "${PRE_STATUS}"
@@ -2309,7 +2325,11 @@ done
 # the outer command's (#607). A `time` read earlier does not carry past its
 # own command to a later `-p`; a quoted word after `coproc` is a command, not
 # a NAME; and a `coproc` with only its command after it reads to the end of
-# the string without stepping past it.
+# the string without stepping past it. The `}` of a `for ((...))` body ends
+# the for too, so a later `done` closes nothing; a `)` that closes no
+# subshell, and the `}`, `fi`, `done` or `esac` that ends a group, leave the
+# next word out of a command name's place, so a `{` there opens nothing
+# (#610). Bash runs none of these last ones: each is a syntax error.
 # shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for grouped in "{ git diff HEAD; } 2>&1" \
     "( git log -1 ) >&2" \
@@ -2330,6 +2350,11 @@ for grouped in "{ git diff HEAD; } 2>&1" \
     "time :; -p if; git diff HEAD; -p fi >out" \
     "{ coproc 'N' { git diff HEAD; } >out" \
     "git log -1; coproc cat" \
+    "for ((i=0;i<1;i++)) { git diff HEAD; }; done >out" \
+    "if ) { git diff HEAD; } >out" \
+    "{ :; } { git diff HEAD; } >out" \
+    "if :; then :; fi { git diff HEAD; } >out" \
+    "while false; do :; done { git diff HEAD; } >out" \
     "cat <<EOF >out
 }
 EOF
@@ -2387,7 +2412,9 @@ done
 # one before a function with nothing checked in it, is left alone; a gated
 # prefix reads no stdin there either. A NAME after `coproc` that a subshell
 # follows is the coprocess's name, not a call, and a word after the `)` of a
-# substitution is an argument, not a call (#607).
+# substitution is an argument, not a call (#607). A word after a command's
+# name, after the `esac` that ends a case, or after `for` is an argument or
+# the loop's variable, not a call (#610).
 # shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for called in "f() { echo hi; }; f >out" \
     "g() { echo hi; }; >out g" \
@@ -2406,7 +2433,11 @@ for called in "f() { echo hi; }; f >out" \
     "f() { echo; }; g() { h; }; h() { git diff HEAD; }; f >out" \
     "f() { git diff HEAD; }; { coproc f ( echo ); } >.env" \
     'f() { podman images; }; echo $(:;) f >cosign.pub' \
-    "f() { git diff HEAD; }; echo <(:;) f >.env"; do
+    "f() { git diff HEAD; }; echo <(:;) f >.env" \
+    "f() { git diff HEAD; }; echo f >out" \
+    "f() { git diff HEAD; }; case x in x) :;; esac f >out" \
+    "f() { git diff HEAD; }; case x in x) :; esac f >out" \
+    "f() { git diff HEAD; }; for f in 1; do :; done >out"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a call of a function that opens no file for a checked command is allowed: ${called}" \
         "0" "${PRE_STATUS}"
@@ -2457,6 +2488,13 @@ for execd in "a='exec <.env'; trap \"\$a\" DEBUG; git log --stdin" \
         "2" "${PRE_STATUS}"
     assert_contains "and the refusal names the trap: ${execd}" "${PRE_ERR}" "the action of a trap in this string holds"
 done
+# The rows after `exec <<<HEAD` pin how the text and the commands are cut
+# (#610): an eval's text is read one command at a time, so a redirection in
+# a command with no exec in it is that command's; a /dev/null read in a trap
+# action is stepped past, not read again forever (the hook's time budget
+# would refuse); what one command of the string sets (an exec, a read, a
+# write, an eval, a trap) is dropped at the next separator; and only an eval
+# or a trap has its words read as shell text.
 for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
     "trap 'exec 2>&1' DEBUG; git log -1" \
     "trap 'exec >&2' DEBUG; git log -1" \
@@ -2469,7 +2507,16 @@ for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
     "exec 2>&1; git log -1" \
     "exec >/dev/null; git log -1" \
     "exec <.env; echo done" \
-    "exec <<<HEAD; git log -1"; do
+    "exec <<<HEAD; git log -1" \
+    "eval 'exec 2>&1; cat <x'; git log -1" \
+    "eval 'exec 2>&1; cat >x'; git log -1" \
+    "trap 'exec </dev/null' DEBUG; git log -1" \
+    "exec 2>&1; cat <x; git log -1" \
+    "cat <x; exec 2>&1; git log -1" \
+    "echo >x; exec 2>&1; git log -1" \
+    "eval :; echo 'exec >x'; git log -1" \
+    "trap : EXIT; echo '\$x'; git log -1" \
+    "echo 'exec >x'; git log -1"; do
     run_pre "$(pre_payload_for "${execd}")"
     assert_eq "an exec that opens no file for git is allowed: ${execd}" \
         "0" "${PRE_STATUS}"
