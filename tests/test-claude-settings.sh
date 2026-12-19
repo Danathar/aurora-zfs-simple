@@ -2229,6 +2229,17 @@ done
 # command inside exactly as the refused spelling without the group does.
 # Claude Code asks before a compound statement or a subshell in its default
 # mode, but bypass and auto modes prompt for nothing, so the hook decides.
+# The rows after `{ podman images; }` pin how the stack is kept (#607): a
+# closer with no group of its kind open ends nothing (`fi` inside braces); a
+# `{` after `do` is a plain group, not the `for ((...))` body brace; a
+# redirection between `time` and its `-p` keeps the group in a name
+# position; a case body's `(` opens a subshell, not a pattern; an array's
+# `(` and a process substitution's `(` are kept on the stack so their `)`
+# ends no outer group, while one written as a redirection's target opens a
+# group whose `)` its redirections follow; the first word after a `(` or a
+# `$(` stands where a command name does; a `$)` ends only its own `$(`; a
+# reserved word after `coproc` is not its NAME; and a here-document body that
+# a `;` and a `:` push past the body's own entries still closes nothing.
 # shellcheck disable=SC2016 # the substitutions are spellings handed to the hook, not run here
 for grouped in "{ git diff HEAD; } >cosign.pub" \
     "( git diff HEAD ) >cosign.pub" \
@@ -2254,7 +2265,22 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
     "for ((i=0;i<1;i++)); { git diff HEAD; } >cosign.pub" \
     "bash -n tests/run-tests.sh; { bash -n missing.sh; } >cosign.pub" \
     "(shellcheck tests/run-tests.sh) >cosign.pub" \
-    "{ podman images; } >cosign.pub"; do
+    "{ podman images; } >cosign.pub" \
+    "{ git diff HEAD; fi; } >cosign.pub" \
+    "for ((i=0;i<1;i++)) do { git diff HEAD; }; done >cosign.pub" \
+    "time >out -p { git diff HEAD; } >cosign.pub" \
+    "case x in x) ( git diff HEAD ) >cosign.pub;; esac" \
+    "( x=(a b); git diff HEAD ) >cosign.pub" \
+    "cat < <(git diff HEAD) >cosign.pub" \
+    "( cat <(echo x); git diff HEAD ) >cosign.pub" \
+    "cat <( { git diff HEAD; } >cosign.pub )" \
+    '( git diff HEAD; echo $(echo x) ) >cosign.pub' \
+    'echo $( { git diff HEAD; } >cosign.pub )' \
+    "coproc if (git diff HEAD); then :; fi >cosign.pub" \
+    "{ git diff HEAD; :; cat <<EOF
+}
+EOF
+} >cosign.pub"; do
     run_pre "$(pre_payload_for "${grouped}")"
     assert_eq "an output redirection after a group around a checked command is refused: ${grouped}" \
         "2" "${PRE_STATUS}"
@@ -2278,7 +2304,12 @@ done
 # What the group reading must leave alone: descriptor forms, a /dev/null
 # stdin, here-strings, a group with no checked command, a redirection inside the
 # group on another command, a case pattern's paren, an array's values, and a
-# body line of a here-document that only looks like a closer.
+# body line of a here-document that only looks like a closer. A process or
+# command substitution's `)` closes no group, so a redirection after it is
+# the outer command's (#607). A `time` read earlier does not carry past its
+# own command to a later `-p`; a quoted word after `coproc` is a command, not
+# a NAME; and a `coproc` with only its command after it reads to the end of
+# the string without stepping past it.
 # shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for grouped in "{ git diff HEAD; } 2>&1" \
     "( git log -1 ) >&2" \
@@ -2294,6 +2325,11 @@ for grouped in "{ git diff HEAD; } 2>&1" \
     'echo $( ( git diff HEAD ) 2>&1 )' \
     "for ((i=0;i<1;i++)) { git diff HEAD; }; echo hi >out" \
     "for ((i=0;i<1;i++)); do { git diff HEAD; }; done; echo hi >out" \
+    "cat <(git diff HEAD) >out" \
+    'echo $(git log -1) >out' \
+    "time :; -p if; git diff HEAD; -p fi >out" \
+    "{ coproc 'N' { git diff HEAD; } >out" \
+    "git log -1; coproc cat" \
     "cat <<EOF >out
 }
 EOF
@@ -2307,7 +2343,9 @@ done
 # to every command the function's body runs, so a call of a function whose
 # body runs git is read as that body's group closing again. The `{ echo; }`
 # row leaves a group with nothing checked in it as the last one closed before
-# the call, so the call has to say on its own that it writes.
+# the call, so the call has to say on its own that it writes. A call after
+# `coproc` is still a call: with a redirection after it, inside a group, or
+# with one before the `coproc` when the call is the string's last word (#607).
 for called in "f() { git diff HEAD; }; f >.env" \
     "function f { git diff HEAD; }; f >.env" \
     "function f() { git diff HEAD; }; f >cosign.pub" \
@@ -2318,6 +2356,9 @@ for called in "f() { git diff HEAD; }; f >.env" \
     "f() { g; }; g() { git diff HEAD; }; f >.env" \
     "f() { g; }; g() { git diff HEAD; }; { f; } >.env" \
     "f() { git diff HEAD; }; >.env f" \
+    "f() { git diff HEAD; }; coproc f >.env" \
+    "f() { git diff HEAD; }; { coproc f; } >.env" \
+    "f() { git diff HEAD; }; >.env coproc f" \
     "f() { podman images; }; f >cosign.pub"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "an output redirection on a call of a function that runs a checked command is refused: ${called}" \
@@ -2344,7 +2385,10 @@ done
 # function's own body, not every body's. A redirection written before the
 # name is read back only to the command's start, and a harmless one there, or
 # one before a function with nothing checked in it, is left alone; a gated
-# prefix reads no stdin there either.
+# prefix reads no stdin there either. A NAME after `coproc` that a subshell
+# follows is the coprocess's name, not a call, and a word after the `)` of a
+# substitution is an argument, not a call (#607).
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 for called in "f() { echo hi; }; f >out" \
     "g() { echo hi; }; >out g" \
     "f() { git diff HEAD; }; 2>&1 f" \
@@ -2359,7 +2403,10 @@ for called in "f() { echo hi; }; f >out" \
     "f() { g; }; g() { f; }; f >out" \
     "f() { git diff HEAD; }; f; echo >out" \
     "f() { git log -1; }; g() { podman images; }; f; g <.env" \
-    "f() { echo; }; g() { h; }; h() { git diff HEAD; }; f >out"; do
+    "f() { echo; }; g() { h; }; h() { git diff HEAD; }; f >out" \
+    "f() { git diff HEAD; }; { coproc f ( echo ); } >.env" \
+    'f() { git diff HEAD; }; echo $(:;) f >.env' \
+    "f() { git diff HEAD; }; echo <(:;) f >.env"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a call of a function that opens no file for a checked command is allowed: ${called}" \
         "0" "${PRE_STATUS}"
@@ -2429,8 +2476,11 @@ for execd in "trap 'exec >/dev/null' DEBUG; git log -1" \
 done
 
 # 9e-function. `function NAME { ...; }` is read like `NAME() { ...; }` (#603):
-# the body's first word stands where a command name does.
+# the body's first word stands where a command name does. A `function` word
+# with a separator straight after it names nothing, so the command after the
+# separator is read as one (#607).
 for fn in "function f { cd /tmp; }; f; git diff -- x .env" \
+    "x=1 function; cd /tmp; git diff -- x .env" \
     "function f { cd /tmp; git diff -- x .env; }; f" \
     "function f { pushd /tmp; }; f; git diff -- x .env" \
     "function f() { cd /tmp; }; f; git diff -- x .env" \
