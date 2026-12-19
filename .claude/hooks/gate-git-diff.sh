@@ -2692,6 +2692,18 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
           group_writes[g]=1
           ((closed_reads)) && group_reads[g]=1
         done
+        # A redirection written before the name is the call's too:
+        # `f() { git diff HEAD; }; >.env f` writes the diff into .env. Only a
+        # `target` has an operator, so the checks pass over every other word.
+        for ((k = idx - 1; k >= 0; k--)); do
+          [[ "${kinds[k]}" == sep ]] && break
+          if redirection_writes_a_path "${redirects[k]}" "${words[k]}"; then
+            refuse "${GROUPED_REDIRECT_MSG}"
+          fi
+          if ((call_reads)) && redirection_reads_a_denied_path "${redirects[k]}" "${words[k]}" "${raw_words[k]}" "${k}"; then
+            refuse "${GROUPED_STDIN_MSG}"
+          fi
+        done
       fi
       ;;
     esac
