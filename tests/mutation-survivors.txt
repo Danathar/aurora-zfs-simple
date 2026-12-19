@@ -82,3 +82,67 @@
 # fn_body_calls starts empty: the first `+=` into it, and the `:-` where
 # call_runs reads it, behave the same with the declaration deleted.
 .claude/hooks/gate-git-diff.sh	delete	fn_body_calls=()  # per entry that opened a group: the command names called inside it
+#
+# The grouped-redirection and function-keyword reading (#604, listed in #607).
+# These declarations only start a value that every reader finds already set:
+# body_flags and sep_offsets get one entry per word or separator, pushed
+# before anything reads them (body_flags with a :-0 default); in_body is set
+# at the top of every pass over a character, before push_word reads it; and
+# gated_words and git_words are set by index and read with a :-0 default.
+# The hook runs under set -u, so a name read before it is set would abort it;
+# none is. No command string changes what any line reads. (A variable of the
+# same name exported into the hook's environment could, as for any array the
+# hook starts empty; no row can set one.)
+.claude/hooks/gate-git-diff.sh	delete	body_flags=()  # per entry: 1 for a word of a here-document body, which is text
+.claude/hooks/gate-git-diff.sh	delete	sep_offsets=() # per entry: where a separator stands in the string; -1 for a word
+.claude/hooks/gate-git-diff.sh	delete	in_body=0      # the character being read is inside a body, its closing newline too
+.claude/hooks/gate-git-diff.sh	delete	gated_words=() # 1 at each word of git or a gated prefix, from its name on
+.claude/hooks/gate-git-diff.sh	delete	git_words=()   # 1 at each word of a git command, from its name on
+#
+# The same for the group stack: push_group appends to group_starts,
+# group_writes, group_reads and case_states before any line reads one of
+# them (each read is at an index below the stack's length). closed_kind is
+# set to '' at the top of every pass before the check that reads it, and
+# closed_writes and closed_reads are read only when closed_kind is not empty,
+# which pop_group or a function call sets only together with both.
+.claude/hooks/gate-git-diff.sh	delete	group_starts=() # the entry that opened it
+.claude/hooks/gate-git-diff.sh	delete	group_writes=() # 1 once git or a gated prefix runs inside it
+.claude/hooks/gate-git-diff.sh	delete	group_reads=()  # 1 once git runs inside it
+.claude/hooks/gate-git-diff.sh	delete	case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
+.claude/hooks/gate-git-diff.sh	delete	closed_kind=''  # the group pop_group ended, and what ran inside it
+.claude/hooks/gate-git-diff.sh	delete	closed_writes=0
+.claude/hooks/gate-git-diff.sh	delete	closed_reads=0
+#
+# coproc_name_at is compared with the entry being read, and the entries are
+# read in order, so a value left from an earlier coproc names an entry
+# already passed and never matches again; the line that resets it at each
+# coproc changes nothing. (A reread runs the hook again in a child process,
+# with the value starting at -1.)
+.claude/hooks/gate-git-diff.sh	delete	coproc_name_at=-1
+#
+# pop_group: its loop sets p before reading it and no other line reads a p,
+# so dropping `local p` changes nothing. Every caller reads closed_kind only
+# after the pass set it to '' and before a second pop_group in that pass can
+# fail (the `}` arm's second call follows a for{ the first one ended, so a
+# for group is open below it), so the reset inside it changes nothing either.
+# No caller reads its status: the hook runs without set -e and each call
+# stands as a statement of its own.
+.claude/hooks/gate-git-diff.sh	delete	local p
+.claude/hooks/gate-git-diff.sh	delete	closed_kind=''
+.claude/hooks/gate-git-diff.sh	return 1	return 1
+.claude/hooks/gate-git-diff.sh	delete	return 1
+#
+# top_state is read only beside a test that top_kind is `case`, which it is
+# only when a group is open, and then the line after sets top_state too; the
+# `[[ ... && ... ]]` stops before it otherwise, so an unset or stale value
+# is never read.
+.claude/hooks/gate-git-diff.sh	delete	top_state=''
+#
+# The redirection-target arm ends the if/elif chain, and after it the pass
+# reaches the check that skips when closed_kind is empty, which it is: the
+# `continue` only skips that same check.
+.claude/hooks/gate-git-diff.sh	delete	continue
+#
+# The case pattern's `(` arm is the no-op `:` already; the edit replaces it
+# with `:` and drops only the comment.
+.claude/hooks/gate-git-diff.sh	delete	: # a case pattern's optional opening paren
