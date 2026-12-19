@@ -72,3 +72,13 @@
 # any of them and no other line of the hook reads them, so without it they
 # only outlive the call; no value any line reads changes.
 .claude/hooks/gate-git-diff.sh	delete	local eval_text rest_text rest_depth eval_tick eval_subst
+#
+# The function-call reading (#605). `fn_body_names=()` only starts the array
+# empty, and push_group assigns an element of it for every group before
+# pop_group or any other line reads one, so without the line the array is
+# created by that first assignment; no value any line reads changes.
+.claude/hooks/gate-git-diff.sh	delete	fn_body_names=()  # per entry that opened a group: the function it is the body of, or ''
+#
+# fn_body_calls starts empty: the first `+=` into it, and the `:-` where
+# call_runs reads it, behave the same with the declaration deleted.
+.claude/hooks/gate-git-diff.sh	delete	fn_body_calls=()  # per entry that opened a group: the command names called inside it
