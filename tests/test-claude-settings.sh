@@ -2268,7 +2268,7 @@ for grouped in "{ git diff HEAD; } >cosign.pub" \
     "{ podman images; } >cosign.pub" \
     "{ git diff HEAD; fi; } >cosign.pub" \
     "for ((i=0;i<1;i++)) do { git diff HEAD; }; done >cosign.pub" \
-    "time >out -p { git diff HEAD; } >cosign.pub" \
+    "time 2>&1 -p { git diff HEAD; } >cosign.pub" \
     "case x in x) ( git diff HEAD ) >cosign.pub;; esac" \
     "( x=(a b); git diff HEAD ) >cosign.pub" \
     "cat < <(git diff HEAD) >cosign.pub" \
@@ -2405,7 +2405,7 @@ for called in "f() { echo hi; }; f >out" \
     "f() { git log -1; }; g() { podman images; }; f; g <.env" \
     "f() { echo; }; g() { h; }; h() { git diff HEAD; }; f >out" \
     "f() { git diff HEAD; }; { coproc f ( echo ); } >.env" \
-    'f() { git diff HEAD; }; echo $(:;) f >.env' \
+    'f() { podman images; }; echo $(:;) f >cosign.pub' \
     "f() { git diff HEAD; }; echo <(:;) f >.env"; do
     run_pre "$(pre_payload_for "${called}")"
     assert_eq "a call of a function that opens no file for a checked command is allowed: ${called}" \
