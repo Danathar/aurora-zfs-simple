@@ -146,3 +146,12 @@
 # The case pattern's `(` arm is the no-op `:` already; the edit replaces it
 # with `:` and drops only the comment.
 .claude/hooks/gate-git-diff.sh	delete	: # a case pattern's optional opening paren
+#
+# The check after a group's closer walks the entries up to the next
+# separator and skips each one that is not a redirection's target (#610).
+# Without the skip, a plain word reaches both helpers with an empty operator,
+# since push_word stores '' in redirects for every word: redirection_writes_a_path
+# returns 1 for an operator with no `>`, and redirection_reads_a_denied_path
+# returns 1 for one that is not `<`, before either reads the word. So no word
+# refuses, and no command string can tell the two apart.
+.claude/hooks/gate-git-diff.sh	delete	[[ "${kinds[k]}" == target ]] || continue
