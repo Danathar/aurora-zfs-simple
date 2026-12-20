@@ -149,16 +149,18 @@ whoever opens the README. It is the only workflow besides
 `ai-fix.yml` with `issues: write`, and the grant is bounded:
 
 - the token holds `issues: write` and `actions: read` and nothing else, with no
-  checkout, so it can create and comment on issues and read job names, and
+  checkout, so it can create, comment on and close issues and read job names, and
   cannot touch repository content, pull requests, packages or secrets;
 - it acts only on a failed, timed-out or never-started run on the default
   branch started by a schedule or a push, or, for the boot test alone, by a build's completion,
   and on a cancelled run only when a schedule started it, because a job stopped
-  at its time limit ends that way;
+  at its time limit ends that way; a passing run only closes the issue, and only
+  when a schedule started it or, for the boot test, a build's completion did;
   never on a pull request, a dispatched run or a fork;
 - it keeps one open issue per workflow and comments on it rather than opening
-  another, and it never closes, edits or labels an issue, so what it writes
-  cannot carry the approval signal described above;
+  another; it closes only its own issue, when a later unattended run passes, and
+  never edits or labels one, so what it writes cannot carry the approval signal
+  described above;
 - the run's fields reach the shell through `env:` only.
 
 `tests/test-auto-issues.sh` executes the step to hold the behaviour, and

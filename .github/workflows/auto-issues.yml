@@ -57,8 +57,10 @@ name: Auto issues
 # exact title, if someone edited the body). It must also have been opened by
 # the Actions bot: the repository is public, and anyone can open an issue with
 # that title or paste in that marker. A failure while the bot's issue is open
-# adds a comment with the run link instead of a second issue. This workflow
-# never closes an issue and never applies a label: labels
+# adds a comment with the run link instead of a second issue. The issue is closed
+# when a later unattended run of the same workflow passes: a scheduled run, or,
+# for `Boot test`, one a build started. A passing push or dispatched run does not
+# close it. This workflow never applies a label: labels
 # are read by an external system as approval to merge (docs/SECURITY-AI.md,
 # "Labels carry authority"), and a failure report is not an approval of anything.
 #
@@ -92,15 +94,18 @@ jobs:
     name: Open or update the failure issue
     runs-on: ubuntu-26.04
     # The step re-checks all of this; the filter only spares a runner on the
-    # (far more common) green run.
+    # green push, pull request and dispatched runs.
     if: >-
       github.event.workflow_run.conclusion == 'failure' ||
       github.event.workflow_run.conclusion == 'timed_out' ||
       github.event.workflow_run.conclusion == 'startup_failure' ||
       (github.event.workflow_run.conclusion == 'cancelled' &&
-      github.event.workflow_run.event == 'schedule')
+      github.event.workflow_run.event == 'schedule') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'schedule' ||
+      github.event.workflow_run.event == 'workflow_run'))
     # A handful of gh calls. Recorded as untracked in
-    # .github/auto-qa-tuning.json: it runs its step only after a failure.
+    # .github/auto-qa-tuning.json: a handful of calls either way.
     timeout-minutes: 5
 
     permissions:
@@ -135,6 +140,13 @@ jobs:
                 exit 0
               fi
               ;;
+            success)
+              # Only an unattended run shows the unattended failure is over.
+              if [ "${RUN_EVENT}" != "schedule" ] && [ "${RUN_EVENT}" != "workflow_run" ]; then
+                echo "Run was started by '${RUN_EVENT}' and passed; only an unattended run closes the issue."
+                exit 0
+              fi
+              ;;
             *) echo "Run concluded '${CONCLUSION}'; nothing to report."; exit 0 ;;
           esac
           case "${RUN_EVENT}" in
@@ -158,6 +170,30 @@ jobs:
 
           title="Unattended run failed: ${WORKFLOW_NAME}"
           marker="<!-- auto-issues:workflow=${WORKFLOW_NAME} -->"
+
+          # Only an issue this workflow opened counts. Anyone can open an issue
+          # with this title or copy the marker out of a public issue body, and a
+          # failure must never be reported into an issue someone else controls.
+          # `gh issue list` reads authors over GraphQL, which spells the Actions
+          # bot `app/github-actions`; a person's login cannot contain a `/`.
+          existing="$(gh issue list --repo "${REPO}" --state open --limit 1000 \
+            --json number,title,body,author \
+            | jq -r --arg title "${title}" --arg marker "${marker}" \
+              '[.[] | select((.author.login // "") == "app/github-actions")
+                    | select(.title == $title or ((.body // "") | contains($marker)))]
+               | sort_by(.number) | first | .number // empty')"
+
+          # A later unattended run passed, so the failure is over.
+          if [ "${CONCLUSION}" = "success" ]; then
+            if [ -n "${existing}" ]; then
+              gh issue close "${existing}" --repo "${REPO}" --reason completed \
+                --comment "**${WORKFLOW_NAME}** passed again: ${RUN_URL} (commit ${HEAD_SHA}). Closing."
+              echo "Closed #${existing}."
+            else
+              echo "${WORKFLOW_NAME} passed and no failure issue is open."
+            fi
+            exit 0
+          fi
 
           # Which jobs failed. A lookup that fails must not lose the report.
           # In a scheduled run a cancelled job counts: that is the one that
@@ -190,18 +226,6 @@ jobs:
               ;;
           esac
 
-          # Only an issue this workflow opened counts. Anyone can open an issue
-          # with this title or copy the marker out of a public issue body, and a
-          # failure must never be reported into an issue someone else controls.
-          # `gh issue list` reads authors over GraphQL, which spells the Actions
-          # bot `app/github-actions`; a person's login cannot contain a `/`.
-          existing="$(gh issue list --repo "${REPO}" --state open --limit 1000 \
-            --json number,title,body,author \
-            | jq -r --arg title "${title}" --arg marker "${marker}" \
-              '[.[] | select((.author.login // "") == "app/github-actions")
-                    | select(.title == $title or ((.body // "") | contains($marker)))]
-               | sort_by(.number) | first | .number // empty')"
-
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" --repo "${REPO}" --body-file - <<EOF
           **${WORKFLOW_NAME}** failed again (${CONCLUSION}).
@@ -213,7 +237,7 @@ jobs:
 
           ${failed_jobs}
 
-          This issue stays open until a maintainer closes it.
+          This issue closes itself when the next unattended run passes.
           EOF
             echo "Commented on #${existing}."
             exit 0
@@ -232,5 +256,7 @@ jobs:
 
           First step: ${next}
 
-          This issue was opened automatically by [auto-issues.yml](${blob}/.github/workflows/auto-issues.yml). While it is open, each further failure of this workflow adds a comment here instead of a new issue. It is never closed automatically: close it when the cause is fixed.
+          This issue was opened automatically by [auto-issues.yml](${blob}/.github/workflows/auto-issues.yml). While it is open, each further failure of this workflow adds a comment here instead of a new issue. It closes itself when the next unattended run of this workflow passes.
+
+          <!-- hive:closes-on-next-run -->
           EOF

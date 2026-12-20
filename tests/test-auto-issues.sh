@@ -18,7 +18,8 @@
 #      is open comments on it; an issue anyone but the Actions bot opened never
 #      counts as "that issue", whatever its title or body; a scheduled run that
 #      ends cancelled, as one stopped at a time limit does, counts as a failure;
-#      and a green, cancelled unscheduled, pull-request, dispatched,
+#      a green unattended run closes that issue; and a green attended,
+#      cancelled unscheduled, pull-request, dispatched,
 #      non-default-branch or fork run does nothing at all, not even a read. If
 #      the dedupe broke, a red nightly run would open a new issue every day. If
 #      the author check broke, a stranger's issue would swallow every report. If
@@ -263,7 +264,8 @@ assert_eq "and the body reads every one of them (gh reads GH_TOKEN itself)" "" "
 # so timed_out would go silent with every case below still green. The filter
 # is therefore evaluated, by the && / || / == rules Actions uses, for every
 # conclusion against every event: it must admit the three failures whatever
-# started the run, and cancelled only when a schedule did.
+# started the run, cancelled only when a schedule did, and success only when a
+# schedule or another workflow's completion did.
 IF_EXPR="$(wf '.jobs.report.if // ""')"
 admitted="$("${WORKFLOW_PYTHON}" -B - "${IF_EXPR}" 2>"${TMP_ROOT}/if.err" <<'PY'
 import re, sys
@@ -303,17 +305,17 @@ expected_admitted="$(
     for event in pull_request push schedule workflow_dispatch workflow_run; do
         printf '%s\n' "failure:${event}" "startup_failure:${event}" "timed_out:${event}"
     done
-    printf '%s\n' "cancelled:schedule"
+    printf '%s\n' "cancelled:schedule" "success:schedule" "success:workflow_run"
 )"
-assert_eq "the job's if: admits the three failures, and cancelled for a scheduled run only" \
+assert_eq "the job's if: admits the three failures, a cancelled scheduled run and a green unattended one" \
     "$(LC_ALL=C sort <<<"${expected_admitted}")" "$(LC_ALL=C sort <<<"${admitted}")"
 step_conclusions="$(awk '
     /case "\$\{CONCLUSION\}" in/ { inside = 1; next }
     inside && /^[[:space:]]*esac/ { exit }
     inside && /^[[:space:]]*[a-z_|]+\)/ { sub(/^[[:space:]]*/, ""); sub(/\).*/, ""); print }
 ' "${STEP}" | tr '|' '\n')"
-assert_eq "the step's own conclusion check names failure, timed_out, startup_failure and cancelled" \
-    "cancelled failure startup_failure timed_out" "$(LC_ALL=C sort <<<"${step_conclusions}" | xargs)"
+assert_eq "the step's own conclusion check names failure, timed_out, startup_failure, cancelled and success" \
+    "cancelled failure startup_failure success timed_out" "$(LC_ALL=C sort <<<"${step_conclusions}" | xargs)"
 
 # Two failures of one workflow minutes apart are serialised so the second sees
 # the issue the first opened. A group keyed on anything but the watched
@@ -401,6 +403,8 @@ case "\$1 \$2" in
         ;;
     "issue comment")
         cat >"\${dir}/comment-body"
+        ;;
+    "issue close")
         ;;
     *)
         printf 'gh stub: unexpected call: %s\n' "\$*" >&2
@@ -714,6 +718,35 @@ assert_eq "a failed jobs lookup still opens the issue" "1" "$(calls "${dir}" 'is
 assert_contains "and says the list could not be read" \
     "$(cat "${dir}/create-body")" "could not be read"
 
+# --- a later unattended run that passes closes the issue ---------------------
+
+dir="$(new_case passed-again)"
+jq -n "[{number: 12, title: \"Unattended run failed: Build container image\",
+         author: {login: \"someone\", is_bot: false}, body: \"\"},
+        {number: 52, title: \"Unattended run failed: Build container image\", author: ${BOT},
+         body: \"<!-- auto-issues:workflow=Build container image -->\"},
+        {number: 53, title: \"Unattended run failed: Nightly compliance\", author: ${BOT},
+         body: \"<!-- auto-issues:workflow=Nightly compliance -->\"}]" >"${dir}/issues.json"
+run_step "${dir}" CONCLUSION=success
+assert_eq "a passing scheduled run exits cleanly" "0" "$(cat "${dir}/status")"
+assert_eq "and closes exactly one issue" "1" "$(calls "${dir}" 'issue close')"
+assert_contains "the bot's own issue for that workflow, with a link to the green run" \
+    "$(grep '^issue close' "${dir}/gh-calls")" \
+    "issue close 52 --repo Danathar/aurora-zfs-simple --reason completed --comment **Build container image** passed again: https://github.com/Danathar/aurora-zfs-simple/actions/runs/4242"
+assert_eq "and opens nothing" "0" "$(calls "${dir}" 'issue create')"
+
+dir="$(new_case passed-none-open)"
+run_step "${dir}" CONCLUSION=success
+assert_eq "a passing scheduled run with no issue open exits cleanly" "0" "$(cat "${dir}/status")"
+assert_eq "and closes nothing" "0" "$(calls "${dir}" 'issue close')"
+
+dir="$(new_case boot-passed-again)"
+jq -n "[{number: 61, title: \"Unattended run failed: Boot test\", author: ${BOT},
+         body: \"<!-- auto-issues:workflow=Boot test -->\"}]" >"${dir}/issues.json"
+run_step "${dir}" CONCLUSION=success WORKFLOW_NAME="Boot test" RUN_EVENT=workflow_run
+assert_contains "a passing boot test a build started closes its issue" \
+    "$(grep '^issue close' "${dir}/gh-calls")" "issue close 61 "
+
 # --- everything else does nothing, not even a read ---------------------------
 
 expect_nothing() {
@@ -726,7 +759,11 @@ expect_nothing() {
     assert_eq "${description}: makes no gh call at all" "0" "$(wc -l <"${dir}/gh-calls")"
 }
 
-expect_nothing "a successful run" CONCLUSION=success
+expect_nothing "a successful push run" CONCLUSION=success RUN_EVENT=push
+expect_nothing "a successful dispatched run" CONCLUSION=success RUN_EVENT=workflow_dispatch
+expect_nothing "a successful pull request run" CONCLUSION=success RUN_EVENT=pull_request
+expect_nothing "a successful scheduled run on another branch" CONCLUSION=success HEAD_BRANCH=feature/x
+expect_nothing "a successful scheduled run from a fork" CONCLUSION=success HEAD_REPO=someone/aurora-zfs-simple
 expect_nothing "a cancelled push run" CONCLUSION=cancelled RUN_EVENT=push
 expect_nothing "a cancelled pull request run" CONCLUSION=cancelled RUN_EVENT=pull_request
 expect_nothing "a cancelled dispatched run" CONCLUSION=cancelled RUN_EVENT=workflow_dispatch
@@ -744,7 +781,7 @@ expect_nothing "a manually dispatched boot test" WORKFLOW_NAME="Boot test" RUN_E
 expect_nothing "a boot test from a fork" WORKFLOW_NAME="Boot test" RUN_EVENT=workflow_run \
     HEAD_REPO=someone/aurora-zfs-simple
 
-# --- no label, no mention, no close -----------------------------------------
+# --- no label, no mention ---------------------------------------------------
 
 all_calls="$(cat "${TMP_ROOT}"/case-*/gh-calls)"
 all_text="$(cat "${TMP_ROOT}"/case-*/create-body "${TMP_ROOT}"/case-*/comment-body 2>/dev/null)"
@@ -755,9 +792,9 @@ assert_not_contains "no issue text mentions the ai-fix-requested trigger" \
     "${all_text}" "ai-fix-requested"
 assert_eq "no issue text contains an @-mention" "" \
     "$(grep -E '(^|[^A-Za-z0-9._-])@[A-Za-z]' <<<"${all_text}" || true)"
-assert_eq "no case closes, edits or reopens an issue" "" \
-    "$(grep -E '^issue (close|edit|reopen|delete|lock)' <<<"${all_calls}" || true)"
-assert_eq "the step's body never writes a label or a close, nor names the agent trigger" "" \
-    "$(grep -E -- '--label|--add-label|issue close|issue edit|ai-fix-requested' "${STEP}" || true)"
+assert_eq "no case edits or reopens an issue" "" \
+    "$(grep -E '^issue (edit|reopen|delete|lock)' <<<"${all_calls}" || true)"
+assert_eq "the step's body never writes a label, nor names the agent trigger" "" \
+    "$(grep -E -- '--label|--add-label|issue edit|ai-fix-requested' "${STEP}" || true)"
 
 finish
