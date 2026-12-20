@@ -134,7 +134,7 @@
     {
       "workflow": "auto-issues.yml",
       "job": "Open or update the failure issue",
-      "reason": "Its step runs only after another workflow has failed, so the sample is usually empty and the row would read 'no successful runs sampled' indefinitely. Bounded at 5 minutes for a handful of gh calls."
+      "reason": "Its step acts only when a watched workflow fails, or passes unattended, and mostly finds nothing to do, so a duration sample says nothing useful. Bounded at 5 minutes for a handful of gh calls."
     }
   ]
 }

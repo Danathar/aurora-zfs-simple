@@ -199,12 +199,12 @@ case_arms() {
     ' <<<"${SCRIPT}" | tr '|' '\n' | grep -vxF '*' | LC_ALL=C sort
 }
 
-assert_eq "the step reports a failed, timed-out, never-started or cancelled run" \
-    $'cancelled\nfailure\nstartup_failure\ntimed_out' "$(case_arms CONCLUSION)"
+assert_eq "the step acts on a failed, timed-out, never-started, cancelled or passing run" \
+    $'cancelled\nfailure\nstartup_failure\nsuccess\ntimed_out' "$(case_arms CONCLUSION)"
 assert_contains "but a cancelled one only when a schedule started it" "${SCRIPT}" \
     'if [ "${RUN_EVENT}" != "schedule" ]; then'
 assert_eq "and the job-level filter lets the same ones through" \
-    "github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || (github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.event == 'schedule')" \
+    "github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || (github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.event == 'schedule') || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_run'))" \
     "$(auto '."auto-issues.yml".jobs.report.if' | jq -r .)"
 
 # Each accepted event, and how the page names it.
@@ -232,12 +232,12 @@ assert_contains "and another repository's run" "${SCRIPT}" 'if [ "${HEAD_REPO}" 
 
 # --- 6. what it never does -----------------------------------------------------
 
-assert_eq "the step calls only gh api, gh issue list, gh issue comment and gh issue create" \
-    $'gh api\ngh issue comment\ngh issue create\ngh issue list' \
+assert_eq "the step calls only gh api, gh issue list, gh issue close, gh issue comment and gh issue create" \
+    $'gh api\ngh issue close\ngh issue comment\ngh issue create\ngh issue list' \
     "$(grep -oE '(^|[^a-z_-])gh [a-z]+( [a-z]+)?' <<<"${SCRIPT}" | sed -E 's/^[^g]//; s/^(gh api).*/\1/' | LC_ALL=C sort -u)"
 assert_eq "and applies no label" "" "$(grep -E -- '--(add-)?label' <<<"${SCRIPT}")"
-assert_contains "SECURITY-AI.md says it never closes, edits or labels an issue" "${SECURITY}" \
-    "it never closes, edits or labels an issue"
+assert_contains "SECURITY-AI.md says it closes only its own issue and never edits or labels one" "${SECURITY}" \
+    "it closes only its own issue, when a later unattended run passes, and never edits or labels one"
 
 assert_eq "no \${{ }} expression appears in the step's run:" "" "$(grep -F '${{' <<<"${SCRIPT}")"
 assert_contains "the step's env: carries the run's fields" \
