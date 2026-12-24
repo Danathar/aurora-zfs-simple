@@ -4083,7 +4083,7 @@ fi
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
-  local shell_value segment_start segment_end eval_lead eval_wrapped eval_redirects
+  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes
   local eval_text rest_text rest_depth eval_tick eval_subst
   local -a texts expansions
   for idx in "${indices[@]}"; do
@@ -4191,14 +4191,16 @@ unlisted_program_refusal() {
   # `command -p eval`: the option may be the name, so it is taken for one.
   if [[ "${program}" == -p && "${words[first + 1]-}" == eval ]]; then
     first=$((first + 1))
-    program=eval
+    program='eval'
   fi
   if [[ "${program}" == eval ]]; then
     eval_text=''
+    eval_dashes=1 # eval drops a `--` that comes first
     for idx in "${indices[@]}"; do
       if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
         unquote_word "${raw_words[idx]}"
-        eval_text+="${unquoted} "
+        ((eval_dashes)) && [[ "${unquoted}" == -- ]] || eval_text+="${unquoted} "
+        eval_dashes=0
       fi
     done
     # Whether eval itself stands inside a backtick substitution, where the
@@ -4236,17 +4238,24 @@ unlisted_program_refusal() {
     # then decides. Only the first, because that reading comes back here for
     # the next one. An eval whose words hold a substitution
     # spans more than one command here, and is left to the reading below.
-    if ((!eval_group_read && !eval_subst && indices[-1] - indices[0] + 1 == ${#indices[@]})); then
+    # A bare `eval` reads nothing, so it leaves this reading to a later one.
+    if ((!eval_group_read && !eval_subst && indices[-1] - indices[0] + 1 == ${#indices[@]})) &&
+      [[ -n "${eval_text}" ]]; then
       eval_group_read=1
       eval_lead=''
-      eval_wrapped=0 # a `{` after `builtin` or `command` would open no group
+      eval_env=''
       eval_redirects=''
       for idx in "${indices[@]}"; do
         if [[ "${kinds[idx]}" == target ]]; then
           eval_redirects+=" ${redirects[idx]}${raw_words[idx]}"
         elif ((idx < first)); then
-          [[ "${words[idx]}" == builtin || "${words[idx]}" == command ]] && eval_wrapped=1
-          ((eval_wrapped)) || eval_lead+="${raw_words[idx]} "
+          # Only a reserved word may stand before the `{`: after an
+          # assignment, an option or `builtin` it would open no group.
+          case "${raw_words[idx]}" in
+          '!' | '{' | time | if | then | elif | else | while | until | do) eval_lead+="${raw_words[idx]} " ;;
+          *=*) eval_env+="${raw_words[idx]} " ;;
+          *) ;;
+          esac
         fi
       done
       # Every separator is recorded at the one character that ends it.
@@ -4257,8 +4266,12 @@ unlisted_program_refusal() {
       pos=$((indices[-1] + 1))
       ((pos < ${#words[@]})) && segment_end=${sep_offsets[pos]}
       text="${command_string:0:segment_start}${eval_lead}{ ${eval_text% }"$'\n'"}${eval_redirects}${command_string:segment_end}"
-      if [[ -n "${eval_text}" ]] && mentions_gated_command "${text}"; then
+      if mentions_gated_command "${text}"; then
         refuse_if_refused_alone "${program}" "${text}"
+      fi
+      # An assignment before eval is in the environment of what eval runs.
+      if [[ -n "${eval_env}" ]] && mentions_gated_command "${eval_text}"; then
+        refuse_if_refused_alone "${program}" "${eval_env}${eval_text% }"
       fi
     fi
     ((eval_subst)) && eval_text="\` ${eval_text}"
