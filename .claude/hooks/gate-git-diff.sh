@@ -4156,11 +4156,11 @@ unlisted_program_refusal() {
     bash | sh | dash | ksh | zsh) ;;
     *) continue ;;
     esac
-    shell_value=0
+    shell_value=0 # the values still owed to earlier options
     for later in "${indices[@]:pos+1}"; do
       [[ "${kinds[later]}" == word ]] || continue
       if ((shell_value)); then
-        shell_value=0
+        shell_value=$((shell_value - 1))
         [[ "${words[later]}" == allexport ]] && armed=1
         continue
       fi
@@ -4169,9 +4169,15 @@ unlisted_program_refusal() {
       --*) ;;
       -*)
         [[ "${words[later]}" == *a* ]] && armed=1
-        [[ "${words[later]}" == *[oO] ]] && shell_value=1
+        # One value for each `o` or `O`, wherever it stands: `-oe
+        # allexport`, `-oo posix allexport`.
+        cluster="${words[later]//[!oO]/}"
+        shell_value=${#cluster}
         ;;
-      +*) [[ "${words[later]}" == *[oO] ]] && shell_value=1 ;;
+      +*)
+        cluster="${words[later]//[!oO]/}"
+        shell_value=${#cluster}
+        ;;
       *) break ;;
       esac
     done
@@ -4188,10 +4194,21 @@ unlisted_program_refusal() {
   # the command line eval runs (eval, a backtick, `echo cd /tmp`, a backtick,
   # then `; git diff -- x .env`), so it is a word eval's text is not spelled
   # out in, and it is read as one.
-  # `command -p eval`: the option may be the name, so it is taken for one.
-  if [[ "${program}" == -p && "${words[first + 1]-}" == eval ]]; then
-    first=$((first + 1))
-    program='eval'
+  # `command -p eval`, `builtin -- eval`: the option may be the name, so it is
+  # taken for one.
+  if [[ "${program}" == -p || "${program}" == -- ]]; then
+    for idx in "${indices[@]}"; do
+      ((idx > first)) && [[ "${kinds[idx]}" == word ]] || continue
+      case "${words[idx]}" in
+      -p | -- | command | builtin) ;;
+      eval)
+        first=${idx}
+        program='eval'
+        break
+        ;;
+      *) break ;;
+      esac
+    done
   fi
   if [[ "${program}" == eval ]]; then
     eval_text=''
@@ -4229,6 +4246,37 @@ unlisted_program_refusal() {
       *) ((rest_depth == 0)) && break ;;
       esac
     done
+    eval_lead=''
+    eval_env=''
+    eval_redirects=''
+    for idx in "${indices[@]}"; do
+      if [[ "${kinds[idx]}" == target ]]; then
+        eval_redirects+=" ${redirects[idx]}${raw_words[idx]}"
+      elif ((idx < first)); then
+        # Only a reserved word may stand before the `{`: after an
+        # assignment, an option or `builtin` it would open no group.
+        case "${raw_words[idx]}" in
+        '!' | '{' | time | if | then | elif | else | while | until | do) eval_lead+="${raw_words[idx]} " ;;
+        *=*) eval_env+="${raw_words[idx]} " ;;
+        *) ;;
+        esac
+      fi
+    done
+    # An assignment before eval is in the environment of every command eval
+    # runs, not only the first: `X=y eval 'true; git diff'`.
+    if [[ -n "${eval_env}" ]] && mentions_gated_command "${eval_text}"; then
+      refuse_if_refused_alone "${program}" "export ${eval_env}; ${eval_text% }"
+    fi
+    # An unquoted substitution among eval's words splits the command, so the
+    # group reading below cannot be built. eval's own redirection is read on
+    # its text alone instead.
+    if ((eval_subst || indices[-1] - indices[0] + 1 != ${#indices[@]})); then
+      if [[ -n "${eval_redirects}" ]] && mentions_gated_command "${eval_text}"; then
+        # The `$` each `$(` leaves behind is not one of eval's words.
+        text=${eval_text% }
+        while [[ "${text}" == *' $' ]]; do text=${text% ?}; done
+        refuse_if_refused_alone "${program}" "{ ${text}"$'\n'"}${eval_redirects}"
+      fi
     # The words eval is given are a group to a redirection on eval, and to
     # every function and group around it: `eval 'git diff HEAD' >.env` writes
     # as `{ git diff HEAD; } >.env` does, `f() { git diff HEAD; }; eval f
@@ -4236,28 +4284,13 @@ unlisted_program_refusal() {
     # rest of the string. So the whole string is read once more with the first
     # eval written as that group, which the grouped-redirection scan above
     # then decides. Only the first, because that reading comes back here for
-    # the next one. An eval whose words hold a substitution
-    # spans more than one command here, and is left to the reading below.
-    # A bare `eval` reads nothing, so it leaves this reading to a later one.
-    if ((!eval_group_read && !eval_subst && indices[-1] - indices[0] + 1 == ${#indices[@]})) &&
-      [[ -n "${eval_text}" ]]; then
+    # the next one. A bare `eval` reads nothing, so it leaves this reading to
+    # a later one, and so does text that does not parse as a group of its own
+    # (an open quote or here-document): pasted into the line it would take in
+    # the commands after it. `-n` parses and runs nothing.
+    elif ((!eval_group_read)) && [[ -n "${eval_text}" ]] &&
+      "${BASH:-bash}" -n -c "{ ${eval_text% }"$'\n'"}" >/dev/null 2>&1; then
       eval_group_read=1
-      eval_lead=''
-      eval_env=''
-      eval_redirects=''
-      for idx in "${indices[@]}"; do
-        if [[ "${kinds[idx]}" == target ]]; then
-          eval_redirects+=" ${redirects[idx]}${raw_words[idx]}"
-        elif ((idx < first)); then
-          # Only a reserved word may stand before the `{`: after an
-          # assignment, an option or `builtin` it would open no group.
-          case "${raw_words[idx]}" in
-          '!' | '{' | time | if | then | elif | else | while | until | do) eval_lead+="${raw_words[idx]} " ;;
-          *=*) eval_env+="${raw_words[idx]} " ;;
-          *) ;;
-          esac
-        fi
-      done
       # Every separator is recorded at the one character that ends it.
       segment_start=0
       pos=$((indices[0] - 1))
@@ -4268,10 +4301,6 @@ unlisted_program_refusal() {
       text="${command_string:0:segment_start}${eval_lead}{ ${eval_text% }"$'\n'"}${eval_redirects}${command_string:segment_end}"
       if mentions_gated_command "${text}"; then
         refuse_if_refused_alone "${program}" "${text}"
-      fi
-      # An assignment before eval is in the environment of what eval runs.
-      if [[ -n "${eval_env}" ]] && mentions_gated_command "${eval_text}"; then
-        refuse_if_refused_alone "${program}" "${eval_env}${eval_text% }"
       fi
     fi
     ((eval_subst)) && eval_text="\` ${eval_text}"

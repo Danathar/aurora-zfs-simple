@@ -2917,6 +2917,13 @@ corpus_row allow "1 env: env -u removes one" "env -u X git diff HEAD"
 corpus_row allow "1 env: env -v sets none" "env -v git diff HEAD"
 corpus_row allow "1 env: set -e is not allexport" "set -e; git diff HEAD"
 corpus_row allow "1 env: set -x is not allexport" "set -x; git status"
+corpus_row refuse "1 env: -oe takes allexport" \
+    "bash -oe allexport -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -oc takes allexport" \
+    "bash -oc allexport 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -oo takes two values" \
+    "bash -oo posix allexport -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row allow "1 env: -oo without allexport" "bash -oo posix pipefail -c 'git log -1'"
 corpus_row allow "1 env: shopt on another option" "shopt -s extglob; git log -1"
 corpus_row allow "1 env: shopt allexport after the command" "git log -1; shopt -so allexport"
 corpus_row allow "1 env: bash -eo pipefail -c" "bash -eo pipefail -c 'git log -1'"
@@ -4040,6 +4047,22 @@ corpus_row allow "5 option: /dev/null into eval" "eval 'git log --stdin' </dev/n
 corpus_row allow "5 option: a write on eval of an unchecked command" "eval 'echo hi' >out.txt; git log -1"
 corpus_row allow "5 option: command and another builtin" "command echo eval; git log -1"
 corpus_row allow "5 option: several evals that change nothing" "eval 'echo 1'; eval 'echo 2'; eval 'echo 3'; git log -1"
+corpus_row refuse "5 option: assignment before eval, second command" "GIT_EXTERNAL_DIFF=/tmp/prog eval 'true; git diff HEAD'"
+corpus_row refuse "5 option: assignment before eval, after then" "GIT_EXTERNAL_DIFF=/tmp/prog eval 'if true; then git diff HEAD; fi'"
+corpus_row refuse "5 option: assignment before eval, in a subshell" "GIT_EXTERNAL_DIFF=/tmp/prog eval '( git diff HEAD )'"
+corpus_row refuse "5 option: builtin -- eval assigns HOME" "builtin -- eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: command -- eval cd" "command -- eval 'cd /tmp'; git log -p"
+corpus_row refuse "5 option: command -p -- eval assigns HOME" "command -p -- eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: an open quote does not hide a later eval assigning HOME" "eval \"'\"; eval 'HOME=/tmp'; git diff HEAD"
+corpus_row refuse "5 option: an open quote does not hide a later eval cd" "eval \"'\"; eval 'cd /tmp'; git diff -- x .env"
+corpus_row refuse "5 option: an open quote does not hide a later set -a" "eval \"'\"; eval 'set -a'; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+corpus_row refuse "5 option: an open quote does not hide a later export" "eval \"'\"; eval 'export GIT_EXTERNAL_DIFF=/tmp/prog'; git diff HEAD"
+corpus_row refuse "5 option: an open here-document does not hide a later eval" "eval 'cat <<X'; eval 'HOME=/tmp'; git diff HEAD"
+corpus_row refuse "5 option: a write on eval with a substitution" "eval 'git diff HEAD' \$(true) >.env"
+corpus_row refuse "5 option: a write on eval with a backtick" "eval 'git diff HEAD' \`true\` >.env"
+corpus_row refuse "5 option: a read on eval with a substitution" "eval 'git log --stdin' \$(true) <.env"
+corpus_row allow "5 option: a descriptor redirection on eval with a substitution" "eval 'git diff HEAD' \$(true) 2>&1"
+corpus_row allow "5 option: builtin -- eval that changes nothing" "builtin -- eval 'echo hi'; git log -1"
 # The rest of the string that eval's words are read with ends where the
 # command substitution eval stands in closes, and a substitution, subshell or
 # backtick inside that rest keeps its own reading.
@@ -4494,7 +4517,7 @@ mutation "a shell started with allexport on" \
     '((armed)) && moved=' 'false && moved=' \
     "bash -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
 mutation "reading the first eval as the group it is" \
-    'eval_group_read && !eval_subst' 'eval_group_read && eval_subst' \
+    '((!eval_group_read)) && [[ -n' '((eval_group_read)) && [[ -n' \
     "eval 'git diff HEAD' >.env"
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
