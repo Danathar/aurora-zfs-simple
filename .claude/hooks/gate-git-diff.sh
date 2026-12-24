@@ -4297,6 +4297,9 @@ unlisted_program_refusal() {
       segment_start=0
       pos=$((indices[0] - 1))
       ((pos >= 0)) && segment_start=$((sep_offsets[pos] + 1))
+      # Except the one that opens `<(` or `>(`, which is recorded at the `<`
+      # or `>`: the `(` after it stays with what stands before eval.
+      ((pos >= 0)) && [[ "${command_string:sep_offsets[pos]:2}" == [\<\>]'(' ]] && ((segment_start++))
       segment_end=${#command_string}
       pos=$((indices[-1] + 1))
       ((pos < ${#words[@]})) && segment_end=${sep_offsets[pos]}

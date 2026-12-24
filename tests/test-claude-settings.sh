@@ -4113,6 +4113,16 @@ corpus_row allow "5 option: eval that changes nothing inside a quoted substituti
     "echo \"\$(eval 'echo hi'; git log -1)\""
 corpus_row allow "5 option: eval defines a harmless function inside a substitution" \
     "echo \$(eval 'f() { echo hi; }'; f; git log -1)"
+# A process substitution opens with two characters, and the text built in
+# eval's place has to keep both.
+for opener in '<(' '>('; do
+    for changed in "cd /tmp" "HOME=/tmp" "PATH=/tmp" "export GIT_EXTERNAL_DIFF=/tmp/prog"; do
+        corpus_row refuse "5 option: eval ${changed} first inside ${opener}" \
+            "cat ${opener}eval '${changed}'; git diff -- x .env)"
+    done
+    corpus_row allow "5 option: eval that changes nothing first inside ${opener}" \
+        "cat ${opener}eval 'echo hi'; git log -1)"
+done
 # Only a `)` in the text, and only inside a substitution, calls for the second
 # reading, which joins a comment in the text to the quoted lines after it.
 corpus_row allow "5 option: a parenthesis in a comment in eval's text outside a substitution" \
