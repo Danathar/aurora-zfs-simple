@@ -4083,7 +4083,7 @@ fi
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
-  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes
+  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses
   local eval_text rest_text rest_depth eval_tick eval_subst
   local -a texts expansions
   for idx in "${indices[@]}"; do
@@ -4285,12 +4285,13 @@ unlisted_program_refusal() {
     # eval written as that group, which the grouped-redirection scan above
     # then decides. Only the first, because that reading comes back here for
     # the next one. A bare `eval` reads nothing, so it leaves this reading to
-    # a later one, and so does text that does not parse as a group of its own
-    # (an open quote or here-document): pasted into the line it would take in
-    # the commands after it. `-n` parses and runs nothing.
-    elif ((!eval_group_read)) && [[ -n "${eval_text}" ]] &&
-      "${BASH:-bash}" -n -c "{ ${eval_text% }"$'\n'"}" >/dev/null 2>&1; then
-      eval_group_read=1
+    # a later one. Text that does not parse as a group of its own may take in
+    # the commands after it when pasted into the line, so its reading does not
+    # stand for the one below or for a later eval's. It is made only for a
+    # string that redirects something, since each such eval would otherwise
+    # double the readings. `-n` parses with this shell's default options and
+    # runs nothing: an `extglob` the string turns on is one it does not have.
+    elif ((!eval_group_read)) && [[ -n "${eval_text}" ]]; then
       # Every separator is recorded at the one character that ends it.
       segment_start=0
       pos=$((indices[0] - 1))
@@ -4298,8 +4299,20 @@ unlisted_program_refusal() {
       segment_end=${#command_string}
       pos=$((indices[-1] + 1))
       ((pos < ${#words[@]})) && segment_end=${sep_offsets[pos]}
+      eval_parses=0
+      "${BASH:-bash}" -n -c "{ ${eval_text% }"$'\n'"}" >/dev/null 2>&1 && eval_parses=1
       text="${command_string:0:segment_start}${eval_lead}{ ${eval_text% }"$'\n'"}${eval_redirects}${command_string:segment_end}"
-      if mentions_gated_command "${text}"; then
+      if ((eval_parses || redirected)) && mentions_gated_command "${text}"; then
+        refuse_if_refused_alone "${program}" "${text}"
+      fi
+      if ((eval_parses)); then
+        eval_group_read=1
+      elif ((redirected)) && mentions_gated_command "${eval_text}"; then
+        # What the shell runs of such text before it gives up on it still
+        # writes where eval's output goes: `eval 'git diff HEAD; cat <<X'
+        # >.env`. A group holding a gated command stands where eval does, so
+        # that a redirection on eval, or around it, is decided as one on git.
+        text="${command_string:0:segment_start}${eval_lead}{ git log --stdin; }${eval_redirects}${command_string:segment_end}"
         refuse_if_refused_alone "${program}" "${text}"
       fi
     fi
@@ -4405,6 +4418,8 @@ current=()
 outer_commands=()
 in_backtick=0
 eval_group_read=0 # 1 once the string was read with its first eval as a group
+redirected=0      # 1 when some command of the string has a redirection
+[[ " ${kinds[*]-} " == *' target '* ]] && redirected=1
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if [[ "${kinds[idx]}" != sep ]]; then
     current+=("${idx}")

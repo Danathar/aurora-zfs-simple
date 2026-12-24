@@ -4063,6 +4063,16 @@ corpus_row refuse "5 option: a write on eval with a backtick" "eval 'git diff HE
 corpus_row refuse "5 option: a read on eval with a substitution" "eval 'git log --stdin' \$(true) <.env"
 corpus_row allow "5 option: a descriptor redirection on eval with a substitution" "eval 'git diff HEAD' \$(true) 2>&1"
 corpus_row allow "5 option: builtin -- eval that changes nothing" "builtin -- eval 'echo hi'; git log -1"
+# Text `bash -n` cannot parse: a redirection on eval is still decided. Bash
+# runs what comes before the part it gives up on.
+corpus_row refuse "5 option: a write on eval with an extglob" "shopt -s extglob; eval 'git diff HEAD; echo !(x)' >.env"
+corpus_row refuse "5 option: a write on eval with a stray parenthesis" "eval \$'git diff HEAD\n)' >.env"
+corpus_row refuse "5 option: a write on eval with an open here-document" "eval 'git diff HEAD; cat <<X' >.env"
+corpus_row refuse "5 option: a write on a group holding an open here-document" "{ eval 'git diff HEAD; cat <<X'; } >.env"
+corpus_row refuse "5 option: a write on a function evaling an open here-document" "f() { eval 'git diff HEAD; cat <<X'; }; f >.env"
+corpus_row refuse "5 option: a read on eval with an open here-document" "eval 'git log --stdin; cat <<X' <.env"
+corpus_row allow "5 option: a descriptor redirection on unparseable eval text" "eval 'git diff HEAD; cat <<X' 2>&1"
+corpus_row allow "5 option: unparseable eval text with no redirection" "eval 'git diff HEAD; cat <<X'"
 # The rest of the string that eval's words are read with ends where the
 # command substitution eval stands in closes, and a substitution, subshell or
 # backtick inside that rest keeps its own reading.
