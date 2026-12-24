@@ -4095,6 +4095,30 @@ corpus_row allow "5 option: a comment in eval's text and quoted lines after it" 
     $'eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\''
 corpus_row allow "5 option: a write on unparseable eval text naming no gated command" \
     "eval 'echo hi; )' >out.txt; git log -1"
+# Inside a `$(...)` the hook takes any `)` for the one that ends it, so a `)` in
+# eval's text must not part what that text sets up from the git command after it.
+corpus_row refuse "5 option: eval defines an exporting function inside a quoted substitution" \
+    "echo \"\$(eval 'f() { export GIT_EXTERNAL_DIFF=/tmp/prog; }'; f; git diff HEAD)\""
+corpus_row refuse "5 option: eval defines a cd function inside a quoted substitution" \
+    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
+corpus_row refuse "5 option: eval cd in a case clause inside a quoted substitution" \
+    "echo \"\$(eval 'case a in a) cd /tmp;; esac'; git diff -- x .env)\""
+corpus_row refuse "5 option: eval defines a cd function inside a substitution" \
+    "echo \$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"
+corpus_row refuse "5 option: a second eval defines a cd function inside a substitution" \
+    "eval 'echo 1'; echo \$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"
+corpus_row refuse "5 option: an export before eval inside a substitution" \
+    "echo \$(export GIT_EXTERNAL_DIFF=/tmp/prog; eval 'git diff HEAD')"
+corpus_row allow "5 option: eval that changes nothing inside a quoted substitution" \
+    "echo \"\$(eval 'echo hi'; git log -1)\""
+corpus_row allow "5 option: eval defines a harmless function inside a substitution" \
+    "echo \$(eval 'f() { echo hi; }'; f; git log -1)"
+# Only a `)` in the text, and only inside a substitution, calls for the second
+# reading, which joins a comment in the text to the quoted lines after it.
+corpus_row allow "5 option: a parenthesis in a comment in eval's text outside a substitution" \
+    $'eval \'echo hi # x)\'; echo \'a\ncd /tmp; git log -1 #\''
+corpus_row allow "5 option: a comment in eval's text inside a substitution" \
+    $'echo $(eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\')'
 # The rest of the string that eval's words are read with ends where the
 # command substitution eval stands in closes, and a substitution, subshell or
 # backtick inside that rest keeps its own reading.
@@ -4551,6 +4575,9 @@ mutation "a shell started with allexport on" \
 mutation "reading the first eval as the group it is" \
     '((!eval_group_read)) && [[ -n' '((eval_group_read)) && [[ -n' \
     "eval 'git diff HEAD' >.env"
+mutation "reading eval's text again when a ) in it ends the substitution early" \
+    '&& eval_split=1' '&& eval_split=0' \
+    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"

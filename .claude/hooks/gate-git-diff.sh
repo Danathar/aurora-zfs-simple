@@ -4083,7 +4083,7 @@ fi
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
-  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses
+  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses eval_split
   local eval_text rest_text rest_depth eval_tick eval_subst
   local -a texts expansions
   for idx in "${indices[@]}"; do
@@ -4212,6 +4212,7 @@ unlisted_program_refusal() {
   fi
   if [[ "${program}" == eval ]]; then
     eval_text=''
+    eval_split=0 # 1 when the group reading may have cut eval's text short
     eval_dashes=1 # eval drops a `--` that comes first
     for idx in "${indices[@]}"; do
       if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
@@ -4307,6 +4308,12 @@ unlisted_program_refusal() {
       fi
       if ((eval_parses)); then
         eval_group_read=1
+        # Inside a `$(...)` the split takes any `)` for the one that ends it,
+        # so the `)` of `f()` or of a case pattern in eval's text, unquoted
+        # by that reading, parts what the text does from the git command
+        # after it: `echo "$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"`.
+        # The reading below keeps the two together, so it is made as well.
+        ((${#outer_commands[@]})) && [[ "${eval_text}" == *')'* ]] && eval_split=1
       elif ((redirected)) && mentions_gated_command "${eval_text}"; then
         # What the shell runs of such text before it gives up on it still
         # writes where eval's output goes: `eval 'git diff HEAD; cat <<X'
@@ -4344,8 +4351,9 @@ unlisted_program_refusal() {
     done
     # The group reading above holds the rest of the string too, so once it ran
     # neither this eval nor a later one is read again here: both readings for
-    # each of several evals would take exponential time.
-    if ((!eval_group_read)) && [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
+    # each of several evals would take exponential time. The exception is the
+    # eval whose text that reading may have cut short.
+    if ((!eval_group_read || eval_split)) && [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
       refuse_if_refused_alone "${program}" "${eval_text}${rest_text% }"
     fi
   fi

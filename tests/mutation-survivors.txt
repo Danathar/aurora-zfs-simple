@@ -160,4 +160,4 @@
 # uses these names, the function never calls itself (a nested reading is a
 # new process), and each call sets every one of them before reading it. So
 # without the line they become globals that nothing else reads.
-.claude/hooks/gate-git-diff.sh	delete	local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses
+.claude/hooks/gate-git-diff.sh	delete	local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses eval_split
