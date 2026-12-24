@@ -375,7 +375,7 @@ GATED_HEREDOC_MSG='blocked: a here-document with an unquoted delimiter (`<<EOF`)
 GATED_ENV_MSG='blocked: an assignment before an allow-listed command (`NAME=value cmd ...`) is an environment the command runs under, and for these commands that changes what runs or where it goes: `LD_PRELOAD=x.so shellcheck f` loads code before a line is linted, `BASH_ENV=f bash -n x` names a file for bash to read, `GH_HOST=other gh pr list` sends the token elsewhere, `CONTAINERS_CONF=f podman ps` re-points podman. A git invocation is held to the same rule (issue #218): `GIT_EXTERNAL_DIFF=prog git diff HEAD~1` runs prog once per changed path, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.external GIT_CONFIG_VALUE_0=prog` reaches that same driver under another name, and `PATH=dir git diff HEAD~1` runs a different git -- each of them arbitrary code from a string the allow rows match on their git prefix. A deny list of variable names is the wrong shape for this, since GIT_DIR, GIT_INDEX_FILE, LD_PRELOAD and PATH all matter and the list would have to track git'"'"'s own. Run the command without the assignment.'
 
 # shellcheck disable=SC2016 # the literal builtin spellings are what the reader has to see
-EXPORT_ENV_MSG='blocked: an assignment made by the export family (`export NAME=value`, `declare -x`, `typeset -x`, `readonly`) reaches a later command of the same string exactly as a leading `NAME=value` does, and this string arms one and then runs an allow-listed command or git: `export GIT_EXTERNAL_DIFF=prog; git diff HEAD~1` runs prog once per changed path while no word of the git invocation carries an assignment at all, and `export LD_PRELOAD=x.so; shellcheck f` loads code before a line is linted. The builtin is refused rather than its options read, because the flag that exports has several spellings (-x, -gx, an earlier `declare -x NAME` with a plain `NAME=value` after it) and a half-modelled option list is a gate that disagrees with bash in some other direction. A bare name is refused for that reason too: `export GIT_EXTERNAL_DIFF; GIT_EXTERNAL_DIFF=prog; git diff HEAD~1` exports the variable first and assigns to it afterwards, in a command bash reads as an assignment of its own, and the value lands in git'"'"'s environment just the same. `set -a` (and `set -o allexport`) is the same arming with no name in it at all -- from there bash exports every assignment it performs -- so a word of `set` that carries an `a` arms it as well. Only a string that also runs one of those commands is refused; an export on its own is not this gate'"'"'s business. Residual, stated rather than implied: bash keeps an exported variable across Bash calls, so an export approved in an earlier call is outside what a PreToolUse hook reading one command string can see, and so is a variable exported by a file the string sources.'
+EXPORT_ENV_MSG='blocked: an assignment made by the export family (`export NAME=value`, `declare -x`, `typeset -x`, `readonly`) reaches a later command of the same string exactly as a leading `NAME=value` does, and this string arms one and then runs an allow-listed command or git: `export GIT_EXTERNAL_DIFF=prog; git diff HEAD~1` runs prog once per changed path while no word of the git invocation carries an assignment at all, and `export LD_PRELOAD=x.so; shellcheck f` loads code before a line is linted. The builtin is refused rather than its options read, because the flag that exports has several spellings (-x, -gx, an earlier `declare -x NAME` with a plain `NAME=value` after it) and a half-modelled option list is a gate that disagrees with bash in some other direction. A bare name is refused for that reason too: `export GIT_EXTERNAL_DIFF; GIT_EXTERNAL_DIFF=prog; git diff HEAD~1` exports the variable first and assigns to it afterwards, in a command bash reads as an assignment of its own, and the value lands in git'"'"'s environment just the same. `set -a` (and `set -o allexport`) is the same arming with no name in it at all -- from there bash exports every assignment it performs -- so a word of `set` that carries an `a` arms it as well, and so does `shopt -so allexport`. Only a string that also runs one of those commands is refused; an export on its own is not this gate'"'"'s business. Residual, stated rather than implied: bash keeps an exported variable across Bash calls, so an export approved in an earlier call is outside what a PreToolUse hook reading one command string can see, and so is a variable exported by a file the string sources.'
 
 # shellcheck disable=SC2016 # the config keys are spellings the reader has to see
 GIT_CONFIG_MSG='blocked: `git -c NAME=VALUE`, `--config-env=NAME=VAR`, `--exec-path`, `--upload-pack` and `--receive-pack` each hand git a setting or a program to load, and several of those settings name a program git then runs: `git -c diff.external=prog diff HEAD~1` runs prog once per changed path, and `git --config-env=diff.external=VAR diff HEAD~1` reaches the same driver with the value held in a variable -- the same code execution this gate refuses for `GIT_EXTERNAL_DIFF=prog git diff HEAD~1`, spelled as an option instead of as an environment. A list of which config keys run a program is the wrong shape for the refusal: diff.external, diff.*.command, difftool.*.cmd, core.pager, pager.*, core.editor, core.sshCommand, core.hooksPath, core.fsmonitor, alias.*, filter.*.clean, uploadpack.packObjectsHook and credential.helper all do, and git keeps adding them -- so the option is refused whatever it carries. `--git-dir DIR`, and `--bare`, which is `--git-dir=.`, hand git a whole repository config to load: a bare repository committed into a branch names a diff.x.textconv program that `git --git-dir=evil log -p` runs, and the safe.bareRepository=explicit setting in .claude/settings.json lets exactly that spelling through, because naming the directory is what makes it explicit. Set the value in the repository config, which is a command of its own and prompts on its own, or run git without it.'
@@ -2196,6 +2196,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         cmd_export=2
         cmd_export_idx=${idx}
         ;;
+      shopt)
+        # `shopt -o` sets any `set -o` option, so `shopt -so allexport` is
+        # `set -a` with no `set` in it.
+        cmd_export=3
+        cmd_export_idx=${idx}
+        ;;
       *) ;;
       esac
     fi
@@ -2325,6 +2331,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     elif ((cmd_export == 2)) &&
       [[ "${words[idx]}" == -[!-]* && "${words[idx]}" == *a* ||
       "${words[idx]}" == allexport ]]; then
+      export_idx=${idx}
+    elif ((cmd_export == 3)) && [[ "${words[idx]}" == allexport ]]; then
       export_idx=${idx}
     fi
   fi
@@ -4074,7 +4082,8 @@ fi
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
-  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved=''
+  local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
+  local shell_value segment_start segment_end eval_lead eval_wrapped eval_redirects
   local eval_text rest_text rest_depth eval_tick eval_subst
   local -a texts expansions
   for idx in "${indices[@]}"; do
@@ -4137,6 +4146,37 @@ unlisted_program_refusal() {
       fi
     done
   fi
+  # A shell started with allexport on (`bash -a -c '...'`, `-ac`, `-o
+  # allexport`) exports every assignment its command string makes, with no
+  # `set` in the string. The string is read as it would be after a `set -a`.
+  # The options end at the first word that is not one, past the value `-o`,
+  # `-O`, `--rcfile` and `--init-file` take.
+  for ((pos = 0; pos < ${#indices[@]}; pos++)); do
+    case "${words[indices[pos]]##*/}" in
+    bash | sh | dash | ksh | zsh) ;;
+    *) continue ;;
+    esac
+    shell_value=0
+    for later in "${indices[@]:pos+1}"; do
+      [[ "${kinds[later]}" == word ]] || continue
+      if ((shell_value)); then
+        shell_value=0
+        [[ "${words[later]}" == allexport ]] && armed=1
+        continue
+      fi
+      case "${words[later]}" in
+      --rcfile | --init-file) shell_value=1 ;;
+      --*) ;;
+      -*)
+        [[ "${words[later]}" == *a* ]] && armed=1
+        [[ "${words[later]}" == *[oO] ]] && shell_value=1
+        ;;
+      +*) [[ "${words[later]}" == *[oO] ]] && shell_value=1 ;;
+      *) break ;;
+      esac
+    done
+  done
+  ((armed)) && moved="set -a; ${moved}"
   # `eval` runs its words as a command line in this shell, so a directory
   # change or an assignment of HOME, PATH or the git settings variables it
   # makes holds for every command after it: `eval 'cd /tmp'; git diff -- x
@@ -4148,6 +4188,11 @@ unlisted_program_refusal() {
   # the command line eval runs (eval, a backtick, `echo cd /tmp`, a backtick,
   # then `; git diff -- x .env`), so it is a word eval's text is not spelled
   # out in, and it is read as one.
+  # `command -p eval`: the option may be the name, so it is taken for one.
+  if [[ "${program}" == -p && "${words[first + 1]-}" == eval ]]; then
+    first=$((first + 1))
+    program=eval
+  fi
   if [[ "${program}" == eval ]]; then
     eval_text=''
     for idx in "${indices[@]}"; do
@@ -4182,6 +4227,40 @@ unlisted_program_refusal() {
       *) ((rest_depth == 0)) && break ;;
       esac
     done
+    # The words eval is given are a group to a redirection on eval, and to
+    # every function and group around it: `eval 'git diff HEAD' >.env` writes
+    # as `{ git diff HEAD; } >.env` does, `f() { git diff HEAD; }; eval f
+    # >.env` as `f >.env` does, and a function eval defines is there for the
+    # rest of the string. So the whole string is read once more with the first
+    # eval written as that group, which the grouped-redirection scan above
+    # then decides. Only the first, because that reading comes back here for
+    # the next one. An eval whose words hold a substitution
+    # spans more than one command here, and is left to the reading below.
+    if ((!eval_group_read && !eval_subst && indices[-1] - indices[0] + 1 == ${#indices[@]})); then
+      eval_group_read=1
+      eval_lead=''
+      eval_wrapped=0 # a `{` after `builtin` or `command` would open no group
+      eval_redirects=''
+      for idx in "${indices[@]}"; do
+        if [[ "${kinds[idx]}" == target ]]; then
+          eval_redirects+=" ${redirects[idx]}${raw_words[idx]}"
+        elif ((idx < first)); then
+          [[ "${words[idx]}" == builtin || "${words[idx]}" == command ]] && eval_wrapped=1
+          ((eval_wrapped)) || eval_lead+="${raw_words[idx]} "
+        fi
+      done
+      # Every separator is recorded at the one character that ends it.
+      segment_start=0
+      pos=$((indices[0] - 1))
+      ((pos >= 0)) && segment_start=$((sep_offsets[pos] + 1))
+      segment_end=${#command_string}
+      pos=$((indices[-1] + 1))
+      ((pos < ${#words[@]})) && segment_end=${sep_offsets[pos]}
+      text="${command_string:0:segment_start}${eval_lead}{ ${eval_text% }"$'\n'"}${eval_redirects}${command_string:segment_end}"
+      if [[ -n "${eval_text}" ]] && mentions_gated_command "${text}"; then
+        refuse_if_refused_alone "${program}" "${text}"
+      fi
+    fi
     ((eval_subst)) && eval_text="\` ${eval_text}"
     rest_text=''
     rest_depth=0
@@ -4208,7 +4287,10 @@ unlisted_program_refusal() {
       *) rest_text+="${words[pos]} " ;;
       esac
     done
-    if [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
+    # The group reading above holds the rest of the string too, so once it ran
+    # neither this eval nor a later one is read again here: both readings for
+    # each of several evals would take exponential time.
+    if ((!eval_group_read)) && [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
       refuse_if_refused_alone "${program}" "${eval_text}${rest_text% }"
     fi
   fi
@@ -4280,6 +4362,7 @@ unlisted_program_refusal() {
 current=()
 outer_commands=()
 in_backtick=0
+eval_group_read=0 # 1 once the string was read with its first eval as a group
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   if [[ "${kinds[idx]}" != sep ]]; then
     current+=("${idx}")
