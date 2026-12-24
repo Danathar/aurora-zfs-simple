@@ -2198,9 +2198,9 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         ;;
       shopt)
         # `shopt -o` sets any `set -o` option, so `shopt -so allexport` is
-        # `set -a` with no `set` in it.
+        # `set -a` with no `set` in it. Only the word `allexport` arms it, so
+        # the name needs no index to keep it from being read as its own word.
         cmd_export=3
-        cmd_export_idx=${idx}
         ;;
       *) ;;
       esac

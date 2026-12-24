@@ -2869,6 +2869,8 @@ corpus_row refuse "1 env: -a after +o and its value" \
     "bash +o posix -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
 corpus_row refuse "1 env: sh -a -c behind a wrapper" \
     "timeout 5 sh -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -a after a redirection" \
+    "bash </dev/null -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
 corpus_row refuse "1 env: a newline as the separator" \
     $'export GIT_EXTERNAL_DIFF=/tmp/prog\ngit diff HEAD~1'
 # Which variables matter is per repo and per tool. These are this repository's:
@@ -4073,6 +4075,26 @@ corpus_row refuse "5 option: a write on a function evaling an open here-document
 corpus_row refuse "5 option: a read on eval with an open here-document" "eval 'git log --stdin; cat <<X' <.env"
 corpus_row allow "5 option: a descriptor redirection on unparseable eval text" "eval 'git diff HEAD; cat <<X' 2>&1"
 corpus_row allow "5 option: unparseable eval text with no redirection" "eval 'git diff HEAD; cat <<X'"
+# The search for eval behind an option starts after that option and passes
+# over redirections, stops at the first eval, and reads that eval's own words.
+corpus_row refuse "5 option: an assignment before command -p eval" "FOO=1 command -p eval 'cd /tmp'; git log -1"
+corpus_row refuse "5 option: a redirection between command -p and eval" "command -p 2>/dev/null eval 'cd /tmp'; git log -1"
+corpus_row refuse "5 option: command -p eval of an eval" "command -p eval eval \"true ';' cd /tmp\"; git log -1"
+corpus_row allow "5 option: quoted text inside command -p eval's text" "command -p eval \"echo 'x; cd /tmp'\"; git log -1"
+# eval drops only a `--` that comes first; a later one is the command's own.
+corpus_row allow "5 option: a -- later in eval's words" "eval git diff HEAD -- README.md"
+# Joined, these words would hold the `$` a substitution leaves behind, which
+# git is refused. Only a redirection on eval calls for that joined reading.
+corpus_row allow "5 option: a pathspec after a substitution among eval's words" "eval 'git log -1' \$(true) -- README.md"
+# Text that does not parse, or that ends in a comment, changes how the quotes
+# after it read when it is pasted in front of them, so what echo only prints
+# would look like commands.
+corpus_row allow "5 option: an open quote in eval's text and quoted text after it" \
+    "cd /tmp; eval \"echo '\"; echo '; git log -1 #'"
+corpus_row allow "5 option: a comment in eval's text and quoted lines after it" \
+    $'eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\''
+corpus_row allow "5 option: a write on unparseable eval text naming no gated command" \
+    "eval 'echo hi; )' >out.txt; git log -1"
 # The rest of the string that eval's words are read with ends where the
 # command substitution eval stands in closes, and a substitution, subshell or
 # backtick inside that rest keeps its own reading.
