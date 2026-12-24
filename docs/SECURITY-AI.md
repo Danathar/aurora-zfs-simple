@@ -270,6 +270,9 @@ the command name alone would have looked fine:
   'HOME=/tmp'; git log -p` and `eval 'unset GIT_CONFIG_COUNT'; git log -p` are
   refused like the typed forms. A harmless `eval` (`eval 'echo hi'; git log
   -1`) is unaffected. Removing another variable (`unset FOO`) is unaffected.
+  Turning on the shell option that exports every assignment is refused ahead
+  of a gated command however it is spelled: `set -a`, `shopt -so allexport`,
+  or a shell started with it (`bash -a -c '...'`, `sh -o allexport -c '...'`).
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`
@@ -346,7 +349,10 @@ the command name alone would have looked fine:
   is held to the same test, and an `exec < FILE` that hands the file to every
   later command of a string that runs git (`exec < FILE; git log --stdin`) is
   refused outright. An output redirection after such a group, or on an `exec`
-  in such a string, is refused as the same write on git itself is.
+  in such a string, is refused as the same write on git itself is. The words
+  given to `eval` are such a group too: `eval 'git log --stdin' < FILE`, and a
+  redirection on a function that `eval` defines or calls, are held to the same
+  tests.
 - **a gh filter reading the environment.** gh evaluates `--jq` (`-q`) with
   gojq, whose `env` builtin is the whole process environment, so
   `gh pr view 1 --json number --jq env` prints `GH_TOKEN` and every other

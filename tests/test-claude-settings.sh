@@ -2849,6 +2849,28 @@ corpus_row refuse "1 env: set -o allexport" \
     "set -o allexport; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD~1"
 corpus_row refuse "1 env: set -ao" \
     "set -ao; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD~1"
+# `shopt -o` sets the same option with no `set` in the string, and a shell
+# started with it on exports what its command string assigns.
+corpus_row refuse "1 env: shopt -so allexport" \
+    "shopt -so allexport; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+corpus_row refuse "1 env: builtin shopt -s -o allexport" \
+    "builtin shopt -s -o allexport; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+corpus_row refuse "1 env: bash -a -c" \
+    "bash -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: a path to bash, -a clustered" \
+    "/usr/bin/bash -ea -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: bash -eo allexport -c" \
+    "bash -eo allexport -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -a after a long option" \
+    "bash --norc -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -a after --rcfile and its value" \
+    "bash --rcfile x -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -a after +o and its value" \
+    "bash +o posix -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: sh -a -c behind a wrapper" \
+    "timeout 5 sh -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -a after a redirection" \
+    "bash </dev/null -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
 corpus_row refuse "1 env: a newline as the separator" \
     $'export GIT_EXTERNAL_DIFF=/tmp/prog\ngit diff HEAD~1'
 # Which variables matter is per repo and per tool. These are this repository's:
@@ -2897,6 +2919,17 @@ corpus_row allow "1 env: env -u removes one" "env -u X git diff HEAD"
 corpus_row allow "1 env: env -v sets none" "env -v git diff HEAD"
 corpus_row allow "1 env: set -e is not allexport" "set -e; git diff HEAD"
 corpus_row allow "1 env: set -x is not allexport" "set -x; git status"
+corpus_row refuse "1 env: -oe takes allexport" \
+    "bash -oe allexport -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -oc takes allexport" \
+    "bash -oc allexport 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row refuse "1 env: -oo takes two values" \
+    "bash -oo posix allexport -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+corpus_row allow "1 env: -oo without allexport" "bash -oo posix pipefail -c 'git log -1'"
+corpus_row allow "1 env: shopt on another option" "shopt -s extglob; git log -1"
+corpus_row allow "1 env: shopt allexport after the command" "git log -1; shopt -so allexport"
+corpus_row allow "1 env: bash -eo pipefail -c" "bash -eo pipefail -c 'git log -1'"
+corpus_row allow "1 env: -a as an argument of the string" "bash -c 'git log -1' x -a"
 
 # 10b. shape 2: a redirection. Every operator with a `>` in it opens its target
 # for writing before the command runs, `<>` included; a bare `<` hands the
@@ -3976,6 +4009,126 @@ corpus_row refuse "5 option: eval assigns HOME unquoted" 'eval HOME=/tmp; git lo
 corpus_row refuse "5 option: eval unsets the git settings" "eval 'unset GIT_CONFIG_COUNT'; git log -p"
 corpus_row refuse "5 option: eval declares a nameref to PATH" "eval 'typeset -n r=PATH; r=/tmp/x'; git log -1"
 corpus_row allow "5 option: eval that changes nothing" "eval 'echo hi'; git log -1"
+# A redirection on eval, on a group eval stands in, or on a function whose
+# body or definition is in eval's text reaches the git command in that text.
+corpus_row refuse "5 option: a write on eval's quoted text" "eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write before eval" ">.env eval 'git diff HEAD'"
+corpus_row refuse "5 option: a read on eval's quoted text" "eval 'git log --stdin' <.env"
+corpus_row refuse "5 option: a write on eval after another command" "true; eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on eval after a newline" $'echo a\neval \'git diff HEAD\' >.env'
+corpus_row refuse "5 option: a write on eval after then" "if true; then eval 'git diff HEAD' >.env; fi"
+corpus_row refuse "5 option: a write on eval inside a substitution" "x=\$(eval 'git diff HEAD' >.env)"
+corpus_row refuse "5 option: a write on eval inside a backtick" "echo \`eval 'git diff HEAD' >.env\`"
+corpus_row refuse "5 option: a write on a group holding eval" "{ eval git diff HEAD; } >.env"
+corpus_row refuse "5 option: a write on a function whose body evals git" "f() { eval 'git diff HEAD'; }; f >.env"
+corpus_row refuse "5 option: a write on a function called through eval" "f() { git diff HEAD; }; eval f >.env"
+corpus_row refuse "5 option: a write on a function eval defined" "eval 'f() { git diff HEAD; }'; f >.env"
+corpus_row refuse "5 option: a write on the third eval" "eval 'echo 1'; eval 'echo 2'; eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on eval text ending in a comment" "eval 'git diff HEAD # x' >.env"
+corpus_row refuse "5 option: a write on builtin eval" "builtin eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on command eval" "command eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on command -p eval" "command -p eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: command eval cd then git diff" "command eval 'cd /tmp'; git diff -- x .env"
+# A `{` after an assignment or an option opens no group, so those words are
+# not copied ahead of the one eval's text is read in.
+corpus_row refuse "5 option: assignment before eval assigns HOME" "FOO=1 eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: assignment before eval assigns PATH" "FOO=1 eval 'PATH=/tmp'; git log -1"
+corpus_row refuse "5 option: assignment before builtin eval" "FOO=1 builtin eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: time -p eval assigns HOME" "time -p eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: git setting assigned before eval" "GIT_EXTERNAL_DIFF=/tmp/prog eval 'git diff HEAD'"
+corpus_row refuse "5 option: a write on ! eval" "! eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on time eval" "time eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a bare eval before an eval that assigns HOME" "eval; eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: a write on eval after a bare eval" "eval; eval 'git diff HEAD' >.env"
+corpus_row refuse "5 option: a write on eval --" "eval -- 'git diff HEAD' >.env"
+corpus_row refuse "5 option: eval -- cd then git diff" "eval -- 'cd /tmp'; git diff -- x .env"
+corpus_row allow "5 option: eval -- that changes nothing" "eval -- 'echo hi'; git log -1"
+corpus_row allow "5 option: a descriptor redirection on eval" "eval 'git diff HEAD' 2>&1"
+corpus_row allow "5 option: a pipe after eval" "eval 'git diff HEAD' | head"
+corpus_row allow "5 option: /dev/null into eval" "eval 'git log --stdin' </dev/null"
+corpus_row allow "5 option: a write on eval of an unchecked command" "eval 'echo hi' >out.txt; git log -1"
+corpus_row allow "5 option: command and another builtin" "command echo eval; git log -1"
+corpus_row allow "5 option: several evals that change nothing" "eval 'echo 1'; eval 'echo 2'; eval 'echo 3'; git log -1"
+corpus_row refuse "5 option: assignment before eval, second command" "GIT_EXTERNAL_DIFF=/tmp/prog eval 'true; git diff HEAD'"
+corpus_row refuse "5 option: assignment before eval, after then" "GIT_EXTERNAL_DIFF=/tmp/prog eval 'if true; then git diff HEAD; fi'"
+corpus_row refuse "5 option: assignment before eval, in a subshell" "GIT_EXTERNAL_DIFF=/tmp/prog eval '( git diff HEAD )'"
+corpus_row refuse "5 option: builtin -- eval assigns HOME" "builtin -- eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: command -- eval cd" "command -- eval 'cd /tmp'; git log -p"
+corpus_row refuse "5 option: command -p -- eval assigns HOME" "command -p -- eval 'HOME=/tmp'; git log -p"
+corpus_row refuse "5 option: an open quote does not hide a later eval assigning HOME" "eval \"'\"; eval 'HOME=/tmp'; git diff HEAD"
+corpus_row refuse "5 option: an open quote does not hide a later eval cd" "eval \"'\"; eval 'cd /tmp'; git diff -- x .env"
+corpus_row refuse "5 option: an open quote does not hide a later set -a" "eval \"'\"; eval 'set -a'; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+corpus_row refuse "5 option: an open quote does not hide a later export" "eval \"'\"; eval 'export GIT_EXTERNAL_DIFF=/tmp/prog'; git diff HEAD"
+corpus_row refuse "5 option: an open here-document does not hide a later eval" "eval 'cat <<X'; eval 'HOME=/tmp'; git diff HEAD"
+corpus_row refuse "5 option: a write on eval with a substitution" "eval 'git diff HEAD' \$(true) >.env"
+corpus_row refuse "5 option: a write on eval with a backtick" "eval 'git diff HEAD' \`true\` >.env"
+corpus_row refuse "5 option: a read on eval with a substitution" "eval 'git log --stdin' \$(true) <.env"
+corpus_row allow "5 option: a descriptor redirection on eval with a substitution" "eval 'git diff HEAD' \$(true) 2>&1"
+corpus_row allow "5 option: builtin -- eval that changes nothing" "builtin -- eval 'echo hi'; git log -1"
+# Text `bash -n` cannot parse: a redirection on eval is still decided. Bash
+# runs what comes before the part it gives up on.
+corpus_row refuse "5 option: a write on eval with an extglob" "shopt -s extglob; eval 'git diff HEAD; echo !(x)' >.env"
+corpus_row refuse "5 option: a write on eval with a stray parenthesis" "eval \$'git diff HEAD\n)' >.env"
+corpus_row refuse "5 option: a write on eval with an open here-document" "eval 'git diff HEAD; cat <<X' >.env"
+corpus_row refuse "5 option: a write on a group holding an open here-document" "{ eval 'git diff HEAD; cat <<X'; } >.env"
+corpus_row refuse "5 option: a write on a function evaling an open here-document" "f() { eval 'git diff HEAD; cat <<X'; }; f >.env"
+corpus_row refuse "5 option: a read on eval with an open here-document" "eval 'git log --stdin; cat <<X' <.env"
+corpus_row allow "5 option: a descriptor redirection on unparseable eval text" "eval 'git diff HEAD; cat <<X' 2>&1"
+corpus_row allow "5 option: unparseable eval text with no redirection" "eval 'git diff HEAD; cat <<X'"
+# The search for eval behind an option starts after that option and passes
+# over redirections, stops at the first eval, and reads that eval's own words.
+corpus_row refuse "5 option: an assignment before command -p eval" "FOO=1 command -p eval 'cd /tmp'; git log -1"
+corpus_row refuse "5 option: a redirection between command -p and eval" "command -p 2>/dev/null eval 'cd /tmp'; git log -1"
+corpus_row refuse "5 option: command -p eval of an eval" "command -p eval eval \"true ';' cd /tmp\"; git log -1"
+corpus_row allow "5 option: quoted text inside command -p eval's text" "command -p eval \"echo 'x; cd /tmp'\"; git log -1"
+# eval drops only a `--` that comes first; a later one is the command's own.
+corpus_row allow "5 option: a -- later in eval's words" "eval git diff HEAD -- README.md"
+# Joined, these words would hold the `$` a substitution leaves behind, which
+# git is refused. Only a redirection on eval calls for that joined reading.
+corpus_row allow "5 option: a pathspec after a substitution among eval's words" "eval 'git log -1' \$(true) -- README.md"
+# Text that does not parse, or that ends in a comment, changes how the quotes
+# after it read when it is pasted in front of them, so what echo only prints
+# would look like commands.
+corpus_row allow "5 option: an open quote in eval's text and quoted text after it" \
+    "cd /tmp; eval \"echo '\"; echo '; git log -1 #'"
+corpus_row allow "5 option: a comment in eval's text and quoted lines after it" \
+    $'eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\''
+corpus_row allow "5 option: a write on unparseable eval text naming no gated command" \
+    "eval 'echo hi; )' >out.txt; git log -1"
+# Inside a `$(...)` the hook takes any `)` for the one that ends it, so a `)` in
+# eval's text must not part what that text sets up from the git command after it.
+corpus_row refuse "5 option: eval defines an exporting function inside a quoted substitution" \
+    "echo \"\$(eval 'f() { export GIT_EXTERNAL_DIFF=/tmp/prog; }'; f; git diff HEAD)\""
+corpus_row refuse "5 option: eval defines a cd function inside a quoted substitution" \
+    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
+corpus_row refuse "5 option: eval cd in a case clause inside a quoted substitution" \
+    "echo \"\$(eval 'case a in a) cd /tmp;; esac'; git diff -- x .env)\""
+corpus_row refuse "5 option: eval defines a cd function inside a substitution" \
+    "echo \$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"
+corpus_row refuse "5 option: a second eval defines a cd function inside a substitution" \
+    "eval 'echo 1'; echo \$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"
+corpus_row refuse "5 option: an export before eval inside a substitution" \
+    "echo \$(export GIT_EXTERNAL_DIFF=/tmp/prog; eval 'git diff HEAD')"
+corpus_row allow "5 option: eval that changes nothing inside a quoted substitution" \
+    "echo \"\$(eval 'echo hi'; git log -1)\""
+corpus_row allow "5 option: eval defines a harmless function inside a substitution" \
+    "echo \$(eval 'f() { echo hi; }'; f; git log -1)"
+# A process substitution opens with two characters, and the text built in
+# eval's place has to keep both.
+for opener in '<(' '>('; do
+    for changed in "cd /tmp" "HOME=/tmp" "PATH=/tmp" "export GIT_EXTERNAL_DIFF=/tmp/prog"; do
+        corpus_row refuse "5 option: eval ${changed} first inside ${opener}" \
+            "cat ${opener}eval '${changed}'; git diff -- x .env)"
+    done
+    corpus_row allow "5 option: eval that changes nothing first inside ${opener}" \
+        "cat ${opener}eval 'echo hi'; git log -1)"
+done
+# Only a `)` in the text, and only inside a substitution, calls for the second
+# reading, which joins a comment in the text to the quoted lines after it.
+corpus_row allow "5 option: a parenthesis in a comment in eval's text outside a substitution" \
+    $'eval \'echo hi # x)\'; echo \'a\ncd /tmp; git log -1 #\''
+corpus_row allow "5 option: a comment in eval's text inside a substitution" \
+    $'echo $(eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\')'
 # The rest of the string that eval's words are read with ends where the
 # command substitution eval stands in closes, and a substitution, subshell or
 # backtick inside that rest keeps its own reading.
@@ -4422,6 +4575,19 @@ mutation "the export family's bare-name spelling" \
 mutation "set -a, which exports every later assignment" \
     '((cmd_export == 2)) &&' '((cmd_export == 9)) &&' \
     "set -a; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD~1"
+mutation "shopt -o allexport, which sets the same option" \
+    '((cmd_export == 3)) &&' '((cmd_export == 9)) &&' \
+    "shopt -so allexport; GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "a shell started with allexport on" \
+    '((armed)) && moved=' 'false && moved=' \
+    "bash -a -c 'GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD'"
+mutation "reading the first eval as the group it is" \
+    '((!eval_group_read)) && [[ -n' '((eval_group_read)) && [[ -n' \
+    "eval 'git diff HEAD' >.env"
+mutation "reading eval's text again when a ) in it ends the substitution early" \
+    '&& eval_split=1' '&& eval_split=0' \
+    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"
