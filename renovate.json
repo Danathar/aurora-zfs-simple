@@ -47,6 +47,19 @@
       "depNameTemplate": "sigstore/cosign",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the bcvk release boot-test.yml downloads to start the published image in a VM. The URL sits in a run: block, which no built-in manager reads. The datasource is github-release-attachments so Renovate can compute the new tarball's SHA-256 and move it together with the version.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.*\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "bootc-dev/bcvk/releases/download/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/bcvk-x86_64-unknown-linux-gnu\\.tar\\.gz\\s+echo \"(?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "bootc-dev/bcvk",
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver-coerced"
     }
   ],
 
@@ -81,6 +94,11 @@
       "matchPackageNames": ["sigstore/cosign"],
       "automerge": false,
       "labels": []
+    },
+    {
+      "description": "Offer only final bcvk releases. semver-coerced reads a tag like `v0.22.0-rc1` as a stable `v0.22.0`, so without this the boot test could move to a test release.",
+      "matchPackageNames": ["bootc-dev/bcvk"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/"
     }
   ]
 }

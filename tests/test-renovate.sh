@@ -3,8 +3,9 @@
 # Exercises the Chunkah custom manager against every checked-in pin (workflow,
 # e2e script, README; the set is re-derived from the tracked files) and the
 # ignorePaths that could hide one, then that Renovate is the only dependency
-# bot and owns the GitHub Actions pins, then the cosign CLI release manager, and
-# last when Renovate rebases its own branches.
+# bot and owns the GitHub Actions pins, then the cosign CLI release manager, then
+# that every release a workflow downloads has a manager, and last when Renovate
+# rebases its own branches.
 #
 # Renovate uses RE2's JavaScript-style named captures; Python's equivalent is
 # substituted below so the repository's existing Python dependency can run the
@@ -717,6 +718,121 @@ assert_eq "no packageRule turns a cosign bump off, in any workflow, for any upda
     "" "${COSIGN[disabled]-missing}"
 assert_eq "and none, applied in order, leaves a cosign bump set to automerge" \
     "" "${COSIGN[automerged]-missing}"
+
+# =============================================================================
+# Release downloads: every one a workflow makes has a manager
+# =============================================================================
+#
+# A release URL inside a `run:` block is a pin no built-in Renovate manager
+# reads. boot-test.yml's bcvk download had none, so it stayed at v0.19.0 while
+# newer releases shipped. Every download is derived from the workflows, so a new
+# one fails here until a manager reads both its version and its checksum.
+# `releases/latest/download/` names no version, so nothing can track it and it
+# fails too.
+download_facts=""
+if download_facts=$(python3 -B - "${CONFIG}" "${REPO_ROOT}" "${DERIVED[@ignored-tracked]-}" <<'PY'
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+config = json.loads(pathlib.Path(sys.argv[1]).read_text())
+repo_root = pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from renovate_rules import decide  # noqa: E402
+
+ignored_files = set(filter(None, sys.argv[3].split(",")))
+url = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/releases/(?:latest/download|download/([^/\s\"']+))/")
+managers = {
+    manager["depNameTemplate"]: manager
+    for manager in config.get("customManagers", [])
+    if manager.get("customType") == "regex" and "depNameTemplate" in manager
+}
+
+tracked = subprocess.run(
+    ["git", "-C", str(repo_root), "ls-files", ".github/workflows"],
+    check=True, capture_output=True, text=True,
+).stdout.splitlines()
+
+downloads = []
+untracked = []
+disabled = []
+for relative in tracked:
+    path = repo_root / relative
+    if not path.is_file():
+        continue
+    text = path.read_text()
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    for repository, version in sorted(set(url.findall(code))):
+        downloads.append(repository)
+        manager = managers.get(repository, {})
+        selected = relative not in ignored_files and any(
+            re.search(pattern.strip("/"), relative)
+            for pattern in manager.get("managerFilePatterns", [])
+        )
+        captured = [
+            match.groupdict()
+            for expression in manager.get("matchStrings", [])
+            for match in re.finditer(re.sub(r"\(\?<(?=[A-Za-z])", "(?P<", expression), text)
+        ]
+        # The checksum has to move with the version, or the update fails
+        # sha256sum on every run.
+        if not (
+            selected
+            and any(c.get("currentValue") == version and c.get("currentDigest") for c in captured)
+        ):
+            untracked.append(f"{relative}:{repository}")
+        for update_type in ("major", "minor", "patch"):
+            enabled, _ = decide(config, {
+                "name": repository,
+                "manager": "custom.regex",
+                "datasource": manager.get("datasourceTemplate", ""),
+                "dep_type": manager.get("depTypeTemplate"),
+                "type": update_type,
+                "file": relative,
+            })
+            if enabled is False:
+                disabled.append(f"{relative}:{repository}:{update_type}")
+
+print(f"downloads\t{' '.join(downloads)}")
+print(f"untracked\t{' '.join(untracked)}")
+print(f"disabled\t{' '.join(disabled)}")
+bcvk = managers.get("bootc-dev/bcvk", {})
+print(f"bcvk_datasource\t{bcvk.get('datasourceTemplate', '')}")
+allowed = [
+    rule["allowedVersions"].strip("/")
+    for rule in config.get("packageRules", [])
+    if "bootc-dev/bcvk" in rule.get("matchPackageNames", []) and "allowedVersions" in rule
+]
+offered = [
+    tag for tag in ("v0.22.0", "v0.22.0-rc1")
+    if len(allowed) == 1 and re.search(allowed[0], tag)
+]
+print(f"bcvk_offered\t{' '.join(offered)}")
+PY
+); then
+    _pass "the workflows' release downloads can be evaluated"
+else
+    _fail "the workflows' release downloads can be evaluated" "failed to load renovate.json or a workflow"
+fi
+
+declare -A DOWNLOADS=()
+while IFS=$'\t' read -r key value; do
+    [[ -n "${key}" ]] && DOWNLOADS["${key}"]="${value}"
+done <<<"${download_facts}"
+
+assert_eq "the boot test's bcvk download is found" \
+    "bootc-dev/bcvk" "${DOWNLOADS[downloads]:-}"
+assert_eq "a manager reads the version and checksum of every release a workflow downloads" \
+    "" "${DOWNLOADS[untracked]-missing}"
+assert_eq "no packageRule turns one of those updates off" \
+    "" "${DOWNLOADS[disabled]-missing}"
+# github-releases has no file checksum to offer; this datasource computes it.
+assert_eq "the bcvk manager reads its checksum from the release's files" \
+    "github-release-attachments" "${DOWNLOADS[bcvk_datasource]:-}"
+assert_eq "and offers final bcvk releases only" \
+    "v0.22.0" "${DOWNLOADS[bcvk_offered]:-}"
 
 # =============================================================================
 # The hive-review label on routine updates
