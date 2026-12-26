@@ -4190,9 +4190,9 @@ decode_escapes() {
 # and the format is used again for those left over; any other conversion is
 # not modelled. printf is not run on the text: its `%n` assigns a variable.
 printed_text() {
-  local program="$1" format rest plain left out
+  local program="$1" format rest plain left printed
   shift
-  out=''
+  printed=''
   text_unread=0
   printed_texts=()
   if [[ "${program##*/}" == echo ]]; then
@@ -4211,32 +4211,32 @@ printed_text() {
     rest="${format}"
     while [[ "${rest}" == *[\\%]* ]]; do
       plain="${rest%%[\\%]*}"
-      out+="${plain}"
+      printed+="${plain}"
       rest="${rest:${#plain}}"
       case "${rest:0:2}" in
-      '\n') out+=$'\n' ;;
-      '\t') out+=$'\t' ;;
-      '\\') out+=$'\\' ;;
-      '%%') out+='%' ;;
+      '\n') printed+=$'\n' ;;
+      '\t') printed+=$'\t' ;;
+      $'\\\\') printed+=$'\\' ;;
+      '%%') printed+='%' ;;
       '%s')
-        out+="${1-}"
+        printed+="${1-}"
         (($#)) && shift
         ;;
       '%b')
         decode_escapes "${1-}"
-        out+="${decoded}"
+        printed+="${decoded}"
         (($#)) && shift
         ;;
       '%'* | \\[0-7xuUcabeEfrv\"\'?]) text_unread=1 ;;
-      *) out+="${rest:0:2}" ;;
+      *) printed+="${rest:0:2}" ;;
       esac
       rest="${rest:2}"
     done
-    out+="${rest}"
+    printed+="${rest}"
     # Again while arguments are left and the last pass took one.
     (($# && $# < left)) || break
   done
-  printed_texts=("${out}")
+  printed_texts=("${printed}")
 }
 
 # One command, given as the indices of its words in order: its program is
