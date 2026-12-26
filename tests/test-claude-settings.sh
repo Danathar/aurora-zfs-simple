@@ -3059,6 +3059,26 @@ corpus_row allow "1 text: echo -e that passes alone" \
     "echo -e 'git log -1\\n' | sh"
 corpus_row allow "1 text: an octal escape no shell reads" \
     "printf '\\160\\n' | cat"
+corpus_row refuse "1 text: printf behind command" \
+    "command printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: printf behind env" \
+    "env printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: printf behind timeout" \
+    "timeout 5 printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: a tab, printf behind command" \
+    "command printf 'git\\tlog\\t--output=out\\n' | sh"
+corpus_row refuse "1 text: echo -e behind env" \
+    "env echo -e 'git\\tlog\\t--output=out' | sh"
+corpus_row refuse "1 text: /usr/bin/printf behind two wrappers" \
+    "timeout 5 env /usr/bin/printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: an octal escape behind a wrapper" \
+    "command printf 'git log --out\\160ut=out\\n' | sh"
+corpus_row allow "1 text: printf behind command" \
+    "command printf 'git log -1\\n' | sh"
+corpus_row allow "1 text: echo behind env" \
+    "env echo git log -1 | sh"
+corpus_row allow "1 text: a git argument named printf" \
+    "timeout 5 git log --grep printf -1 | sh"
 
 # A function body gets the environment of the call, whatever runs git in it.
 corpus_row refuse "1 env: export after a body with a child shell" \

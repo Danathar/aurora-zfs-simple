@@ -4244,8 +4244,8 @@ printed_text() {
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
   local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses eval_split
-  local eval_text rest_text rest_depth eval_tick eval_subst fed=0 late=0 body
-  local -a texts expansions
+  local eval_text rest_text rest_depth eval_tick eval_subst feeder late=0 body
+  local -a texts expansions feeders=()
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
     ((first < 0)) && first=${idx}
@@ -4260,8 +4260,18 @@ unlisted_program_refusal() {
       "${only}" | /usr/bin/"${only}" | /bin/"${only}")
         # Text echo or printf prints is a program when a shell reads it.
         ((text_shell)) && [[ "${only}" == echo || "${only}" == printf ]] || return 0
-        fed=1
+        feeders=("${first}")
         ;;
+      *) ;;
+      esac
+    done
+  elif ((text_shell)); then
+    # Behind a wrapper (`env printf '...' | sh`) every later word may be the
+    # name, so each echo or printf among them is read as one.
+    for idx in "${indices[@]:1}"; do
+      ((${command_names[idx]:-0})) || continue
+      case "${words[idx]}" in
+      echo | printf | /usr/bin/echo | /usr/bin/printf | /bin/echo | /bin/printf) feeders+=("${idx}") ;;
       *) ;;
       esac
     done
@@ -4356,22 +4366,24 @@ unlisted_program_refusal() {
     ((first > body && first < ${fn_body_end[body]:-${#words[@]}})) && late=1
   done
   ((late || (export_idx >= 0 && first > export_idx))) && moved="export exported; ${moved}"
-  if ((fed)); then
+  for feeder in "${feeders[@]}"; do
+    texts=()
     for idx in "${indices[@]}"; do
-      if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
+      if ((idx > feeder)) && [[ "${kinds[idx]}" == word ]]; then
         unquote_word "${raw_words[idx]}"
         texts+=("${unquoted}")
       fi
     done
-    printed_text "${program}" "${texts[@]}"
+    printed_text "${words[feeder]}" "${texts[@]}"
     ((text_unread)) && refuse "${TEXT_ESCAPE_MSG}"
     for text in "${printed_texts[@]}"; do
       if mentions_gated_command "${text}"; then
-        refuse_if_refused_alone "a shell reading the text of ${program}" "${moved}${text}"
+        refuse_if_refused_alone "a shell reading the text of ${words[feeder]}" "${moved}${text}"
       fi
     done
-    return 0
-  fi
+  done
+  # A command that is echo or printf itself has nothing more to read.
+  ((names == 1 && ${#feeders[@]})) && return 0
   # A here-string is a program when a shell reads it: `bash <<< 'git ...'`.
   if shell_takes_text "${indices[@]}"; then
     for idx in "${indices[@]}"; do
