@@ -3775,9 +3775,11 @@ done
 # A command whose name is git or another gated command (bash aside, whose
 # `-c` takes a command string) is read by the scans above and not here. A
 # program that prints or matches its arguments and never runs them is not
-# read at all -- echo, printf, grep and rg, typed as the bare name or under
+# read -- echo, printf, grep and rg, typed as the bare name or under
 # /usr/bin or /bin -- so `grep -rn 'git diff --no-index' docs` is left alone;
 # rg's `--pre` runs a program on each file it searches, never a command line.
+# The exception is echo and printf when a shell in the same string takes its
+# program from text (`echo '...' | sh`): what they print is then read.
 # Both skips hold only when no wrapper stands in front: behind one, every
 # word is a possible name and the first of them may be the wrapper's own
 # argument (`flock echo watch -n1 '...'` takes `echo` for its lock file and

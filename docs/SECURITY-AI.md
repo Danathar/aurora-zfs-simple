@@ -304,7 +304,9 @@ the command name alone would have looked fine:
   as a command of its own and refused when it would be refused alone. A
   command that passes alone still passes:
   `setarch x86_64 git diff HEAD` is unaffected. `echo`, `printf`, `grep`
-  and `rg` print or match their arguments and are not read. Reading the
+  and `rg` print or match their arguments and are not read, except that
+  `echo` and `printf` text is read when a shell in the same string takes its
+  commands from text (**text handed to a shell** above). Reading the
   command again counts against the 10-second budget above. The search for a
   gated name looks again with quote marks, backslashes and braces taken out,
   and matches a word holding a glob character as a pattern, since the shell
