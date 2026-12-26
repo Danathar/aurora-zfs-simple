@@ -3028,6 +3028,59 @@ corpus_row allow "1 text: a shell with -c and no string" \
     "echo 'git log --output=x -1' | bash -c"
 corpus_row allow "1 text: a printf format filled once" \
     "printf 'cd %s && git log -1\\n' tests | sh"
+# An empty printf once crashed the hook, and a crash does not refuse (exit 1).
+corpus_row refuse "1 text: an empty printf, then a child shell" \
+    "printf | sh; bash -c 'git log --output=out'"
+corpus_row refuse "1 text: printf -- with no format" \
+    "printf -- | sh; bash -c 'git diff /dev/null .env'"
+corpus_row allow "1 text: an empty printf alone" \
+    "printf | sh"
+corpus_row refuse "1 text: a tab in a printf format" \
+    "printf 'git\\tlog\\t--output=out\\n' | sh"
+corpus_row refuse "1 text: a tab under echo -e" \
+    "echo -e 'git\\tlog\\t--output=out' | sh"
+corpus_row refuse "1 text: a tab in a %b argument" \
+    "printf '%b' 'git\\tlog --output=out' | sh"
+corpus_row refuse "1 text: a backslash bash's echo keeps" \
+    "echo 'git log --outpu\\t=out' | bash"
+corpus_row refuse "1 text: an octal escape" \
+    "printf 'git log --out\\160ut=out\\n' | sh"
+corpus_row refuse "1 text: a hex escape" \
+    "echo -e 'git log --outp\\x75t=out' | bash"
+corpus_row refuse "1 text: an escaped quote in a printf format" \
+    "printf 'git log \\\"--output=out\\\"\\n' | sh"
+corpus_row refuse "1 text: a %c conversion" \
+    "printf 'git log --%c%s=out\\n' output utput | sh"
+corpus_row refuse "1 text: a %s with a width" \
+    "printf 'git log %5s\\n' --output=out | sh"
+corpus_row allow "1 text: %% in a format" \
+    "printf 'git log -1 %%\\n' | sh"
+corpus_row allow "1 text: echo -e that passes alone" \
+    "echo -e 'git log -1\\n' | sh"
+corpus_row allow "1 text: an octal escape no shell reads" \
+    "printf '\\160\\n' | cat"
+
+# A function body gets the environment of the call, whatever runs git in it.
+corpus_row refuse "1 env: export after a body with a child shell" \
+    "f() { bash -c 'git diff'; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export after a body with a wrapper" \
+    "f() { setarch x86_64 git diff; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export after a body that feeds a shell" \
+    "f() { echo 'git diff' | sh; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export, then a caller of a child-shell body" \
+    "f() { bash -c 'git diff'; }; g() { f; }; export GIT_EXTERNAL_DIFF=/tmp/prog; g"
+corpus_row refuse "1 env: an assignment on a function call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
+corpus_row refuse "1 env: an assignment on a call, a child shell in the body" \
+    "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
+corpus_row refuse "1 env: an assignment on a caller, behind time" \
+    "f() ( setarch x86_64 git diff ); g() { f; }; X=1 time g"
+corpus_row allow "1 env: export after a child-shell function call" \
+    "f() { bash -c 'git log -1'; }; f; export FOO=1"
+corpus_row allow "1 env: a child-shell body that is not called" \
+    "f() { bash -c 'git log -1'; }; export FOO=1"
+corpus_row allow "1 env: an assignment on a call with no git" \
+    "f() { echo hi; }; FOO=1 f"
 
 # 10b. shape 2: a redirection. Every operator with a `>` in it opens its target
 # for writing before the command runs, `<>` included; a bare `<` hands the

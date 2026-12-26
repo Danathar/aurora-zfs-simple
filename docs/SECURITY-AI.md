@@ -275,9 +275,14 @@ the command name alone would have looked fine:
   or a shell started with it (`bash -a -c '...'`, `sh -o allexport -c '...'`).
   An export is refused as well when git runs after it behind another program
   or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
+  An assignment on a call of such a function is refused too:
+  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`.
 - **text handed to a shell.** `echo 'git log --output=FILE' | sh`, the same
   with `printf`, and `bash <<< '...'` run the text as commands, so it is read
-  as if it were typed. `printf 'git log -1\n' | sh` passes. Text a shell reads
+  as if it were typed. `printf 'git log -1\n' | sh` passes. An escape other
+  than `\n`, `\t` and `\\` that makes a character or ends the output, or a
+  `printf` conversion other than `%s`, `%b` and `%%`, is refused there, since
+  what the shell reads cannot be worked out. Text a shell reads
   from a file, or from a program other than `echo` and `printf`, is not read.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
