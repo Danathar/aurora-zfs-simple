@@ -4091,18 +4091,23 @@ fi
 # /dev/stdin`), or, behind xargs, the string after `-c`. A shell given `-c` or
 # a script file runs that instead.
 shell_takes_text() {
-  local indices=("$@") pos idx first=-1 word owed=0 shell='' xargs=0
-  for pos in "${!indices[@]}"; do
-    idx=${indices[pos]}
+  local idx first=-1 names=0 word owed=0 shell='' xargs=0
+  for idx in "$@"; do
+    ((${command_names[idx]:-0})) || continue
+    first=${idx}
+    names=$((names + 1))
+  done
+  # A command that only reads its words starts no shell (`grep sh`), unless a
+  # wrapper stands in front: `flock echo sh` runs sh.
+  if ((names == 1)); then
+    word="${words[first]}"
+    [[ "${word}" == bash ]] || ! names_gated_command "${word}" || return 1
+    [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} " != *" ${word##*/} "* ]] || return 1
+  fi
+  for idx in "$@"; do
     [[ "${kinds[idx]}" == word ]] || continue
     word="${words[idx]}"
     if [[ -z "${shell}" ]]; then
-      if ((first < 0)) && ((${command_names[idx]:-0})); then
-        first=${idx}
-        # A command that only reads its words starts no shell (`grep sh`).
-        [[ "${word}" == bash ]] || ! names_gated_command "${word}" || return 1
-        [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} " != *" ${word##*/} "* ]] || return 1
-      fi
       case "${word##*/}" in
       xargs) xargs=1 ;;
       bash | sh | dash | ksh | zsh) shell=program ;;
@@ -4267,7 +4272,6 @@ unlisted_program_refusal() {
   # `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff HEAD'` runs prog.
   ((export_idx >= 0 && first > export_idx)) && moved="export exported; ${moved}"
   if ((fed)); then
-    texts=()
     for idx in "${indices[@]}"; do
       if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
         unquote_word "${raw_words[idx]}"
@@ -4283,7 +4287,7 @@ unlisted_program_refusal() {
   # A here-string is a program when a shell reads it: `bash <<< 'git ...'`.
   if shell_takes_text "${indices[@]}"; then
     for idx in "${indices[@]}"; do
-      [[ "${kinds[idx]}" == target && "${redirects[idx]}" == *'<<<' ]] || continue
+      [[ "${redirects[idx]}" == *'<<<' ]] || continue
       unquote_word "${raw_words[idx]}"
       if mentions_gated_command "${unquoted}"; then
         refuse_if_refused_alone "${program}" "${moved}${unquoted}"

@@ -3018,6 +3018,16 @@ corpus_row allow "1 text: a here-string to another program" \
     "cat <<< 'git log --output=x -1'"
 corpus_row allow "1 text: text with no git" \
     "echo 'ls -l' | sh"
+corpus_row refuse "1 text: a wrapper whose argument is named echo" \
+    "echo 'git log --output=x -1' | flock echo sh"
+corpus_row allow "1 text: a git argument named sh" \
+    "echo 'git log --output=x -1'; git log -1 -- sh"
+corpus_row allow "1 text: a script file after an option's value" \
+    "echo 'git log --output=x -1' | bash -o pipefail tests/run-tests.sh"
+corpus_row allow "1 text: a shell with -c and no string" \
+    "echo 'git log --output=x -1' | bash -c"
+corpus_row allow "1 text: a printf format filled once" \
+    "printf 'cd %s && git log -1\\n' tests | sh"
 
 # 10b. shape 2: a redirection. Every operator with a `>` in it opens its target
 # for writing before the command runs, `<>` included; a bare `<` hands the
