@@ -4164,13 +4164,13 @@ shell_takes_text() {
 # ends the output (`\c`) or makes another control character sets `text_unread`.
 # Any other backslash is printed as it is.
 decode_escapes() {
-  local rest="$1" ch
+  local unprinted="$1" ch
   decoded=''
-  while [[ "${rest}" == *\\* ]]; do
-    decoded+="${rest%%\\*}"
-    rest="${rest#*\\}"
-    ch="${rest:0:1}"
-    rest="${rest:1}"
+  while [[ "${unprinted}" == *\\* ]]; do
+    decoded+="${unprinted%%\\*}"
+    unprinted="${unprinted#*\\}"
+    ch="${unprinted:0:1}"
+    unprinted="${unprinted:1}"
     case "${ch}" in
     n) decoded+=$'\n' ;;
     t) decoded+=$'\t' ;;
@@ -4179,7 +4179,7 @@ decode_escapes() {
     *) decoded+=$'\\'"${ch}" ;;
     esac
   done
-  decoded+="${rest}"
+  decoded+="${unprinted}"
 }
 
 # The text echo or printf prints, given its words after the name, into
@@ -4190,7 +4190,7 @@ decode_escapes() {
 # and the format is used again for those left over; any other conversion is
 # not modelled. printf is not run on the text: its `%n` assigns a variable.
 printed_text() {
-  local program="$1" format rest plain left printed
+  local program="$1" format unprinted plain left printed
   shift
   printed=''
   text_unread=0
@@ -4208,12 +4208,12 @@ printed_text() {
   (($#)) && shift
   while :; do
     left=$#
-    rest="${format}"
-    while [[ "${rest}" == *[\\%]* ]]; do
-      plain="${rest%%[\\%]*}"
+    unprinted="${format}"
+    while [[ "${unprinted}" == *[\\%]* ]]; do
+      plain="${unprinted%%[\\%]*}"
       printed+="${plain}"
-      rest="${rest:${#plain}}"
-      case "${rest:0:2}" in
+      unprinted="${unprinted:${#plain}}"
+      case "${unprinted:0:2}" in
       '\n') printed+=$'\n' ;;
       '\t') printed+=$'\t' ;;
       $'\\\\') printed+=$'\\' ;;
@@ -4228,11 +4228,11 @@ printed_text() {
         (($#)) && shift
         ;;
       '%'* | \\[0-7xuUcabeEfrv\"\'?]) text_unread=1 ;;
-      *) printed+="${rest:0:2}" ;;
+      *) printed+="${unprinted:0:2}" ;;
       esac
-      rest="${rest:2}"
+      unprinted="${unprinted:2}"
     done
-    printed+="${rest}"
+    printed+="${unprinted}"
     # Again while arguments are left and the last pass took one.
     (($# && $# < left)) || break
   done
