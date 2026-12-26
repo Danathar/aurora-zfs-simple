@@ -134,6 +134,7 @@ an extglob pattern standing in for a path.|a quoted (`'@(x)'`)|shellcheck '@(x)'
 an extglob pattern standing in for a path.|or escaped (`\@(x)`)|shellcheck \@(x)
 a gated command behind a program the gate does not step over.|`setarch x86_64 git diff HEAD` is unaffected|setarch x86_64 git diff HEAD
 taking git's settings environment away.|(`unset FOO`) is unaffected|unset FOO
+text handed to a shell.|`printf 'git log -1\n'|printf 'git log -1\n' | sh
 EOF
 )"
 

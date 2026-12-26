@@ -273,6 +273,12 @@ the command name alone would have looked fine:
   Turning on the shell option that exports every assignment is refused ahead
   of a gated command however it is spelled: `set -a`, `shopt -so allexport`,
   or a shell started with it (`bash -a -c '...'`, `sh -o allexport -c '...'`).
+  An export is refused as well when git runs after it behind another program
+  or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
+- **text handed to a shell.** `echo 'git log --output=FILE' | sh`, the same
+  with `printf`, and `bash <<< '...'` run the text as commands, so it is read
+  as if it were typed. `printf 'git log -1\n' | sh` passes. Text a shell reads
+  from a file, or from a program other than `echo` and `printf`, is not read.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`

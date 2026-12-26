@@ -2148,6 +2148,9 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       [[ "${raw_words[idx]}" =~ ^([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?\+?= ]]; }; then
     cmd_assign=1
     cmd_assign_name="${BASH_REMATCH[1]}"
+    # Behind a wrapper (`builtin export NAME=value`) every later word may still
+    # be the command's name, so the export's own assignment is read here.
+    ((cmd_export && export_idx < 0)) && export_idx=${idx}
     continue
   fi
   # An `xargs` the command-name scan found where a name may stand runs the
@@ -2693,6 +2696,9 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       # A call of a function whose body ran git or a gated prefix (#605).
       call_runs "${words[idx]}"
       if ((call_writes)); then
+        # The body stands before an export it is called after: `f() { git diff
+        # HEAD; }; export GIT_EXTERNAL_DIFF=prog; f` runs prog.
+        ((export_idx >= 0 && idx > export_idx)) && refuse "${EXPORT_ENV_MSG}"
         closed_kind=call
         closed_writes=1
         closed_reads=${call_reads}
@@ -4079,12 +4085,82 @@ if ((quoted_substitution)) && mentions_gated_command "${rq_live}"; then
     refuse "${QUOTED_SUBST_MSG} The reason: ${reason:-the reading failed}"
 fi
 
+# Whether the command given as the indices of its words is a shell that takes
+# its program from text this string may hold: standard input (`sh`, `bash -s`),
+# a process substitution or a /dev/fd path (`bash <(...)`, `source
+# /dev/stdin`), or, behind xargs, the string after `-c`. A shell given `-c` or
+# a script file runs that instead.
+shell_takes_text() {
+  local indices=("$@") pos idx first=-1 word owed=0 shell='' xargs=0
+  for pos in "${!indices[@]}"; do
+    idx=${indices[pos]}
+    [[ "${kinds[idx]}" == word ]] || continue
+    word="${words[idx]}"
+    if [[ -z "${shell}" ]]; then
+      if ((first < 0)) && ((${command_names[idx]:-0})); then
+        first=${idx}
+        # A command that only reads its words starts no shell (`grep sh`).
+        [[ "${word}" == bash ]] || ! names_gated_command "${word}" || return 1
+        [[ " ${ARGUMENT_ONLY_PROGRAMS[*]} " != *" ${word##*/} "* ]] || return 1
+      fi
+      case "${word##*/}" in
+      xargs) xargs=1 ;;
+      bash | sh | dash | ksh | zsh) shell=program ;;
+      source | .) ((${command_names[idx]:-0})) && shell='source' ;;
+      *) ;;
+      esac
+      continue
+    fi
+    if ((owed)); then
+      owed=$((owed - 1)) # the value of an earlier -o, -O or --rcfile
+      continue
+    fi
+    case "${word}" in
+    '<(' | /dev/stdin | /dev/fd/* | /proc/self/fd/*) return 0 ;;
+    --rcfile | --init-file) owed=1 ;;
+    - | --) ;;
+    --*) ;;
+    -*c*) ((xargs)) && return 0 || return 1 ;;
+    -*s*) return 0 ;;
+    [-+]*)
+      word="${word//[!oO]/}"
+      owed=${#word}
+      ;;
+    *) return 1 ;;
+    esac
+  done
+  [[ "${shell}" == program ]]
+}
+
+# The text echo or printf prints, given its words after the name, into
+# `printed_text`. printf's `%s` and `%b` take the arguments in order, and the
+# format is used again for those left over. `\n` is a new line in a format and
+# under `echo -e`; read as one for plain echo too, since sh's echo does that.
+# printf is not run on the text: its `%n` assigns a variable.
+printed_text() {
+  local program="$1" format arg
+  shift
+  if [[ "${program##*/}" == echo ]]; then
+    while [[ "${1-}" =~ ^-[neE]+$ ]]; do shift; done
+    printed_text="$*"
+  else
+    [[ "${1-}" == -- ]] && shift
+    format="${1//%b/%s}"
+    printed_text="${format}"
+    for arg in "${@:2}"; do
+      [[ "${printed_text}" == *%s* ]] || printed_text+=$'\n'"${format}"
+      printed_text="${printed_text/\%s/"${arg}"}"
+    done
+  fi
+  printed_text="${printed_text//'\n'/$'\n'}"
+}
+
 # One command, given as the indices of its words in order: its program is
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
   local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses eval_split
-  local eval_text rest_text rest_depth eval_tick eval_subst
+  local eval_text rest_text rest_depth eval_tick eval_subst fed=0
   local -a texts expansions
   for idx in "${indices[@]}"; do
     ((${command_names[idx]:-0})) || continue
@@ -4097,7 +4173,11 @@ unlisted_program_refusal() {
     [[ "${program}" == bash ]] || ! names_gated_command "${program}" || return 0
     for only in "${ARGUMENT_ONLY_PROGRAMS[@]}"; do
       case "${raw_words[first]}" in
-      "${only}" | /usr/bin/"${only}" | /bin/"${only}") return 0 ;;
+      "${only}" | /usr/bin/"${only}" | /bin/"${only}")
+        # Text echo or printf prints is a program when a shell reads it.
+        ((text_shell)) && [[ "${only}" == echo || "${only}" == printf ]] || return 0
+        fed=1
+        ;;
       *) ;;
       esac
     done
@@ -4183,6 +4263,33 @@ unlisted_program_refusal() {
     done
   done
   ((armed)) && moved="set -a; ${moved}"
+  # An export earlier in the string reaches what this command runs as well:
+  # `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff HEAD'` runs prog.
+  ((export_idx >= 0 && first > export_idx)) && moved="export exported; ${moved}"
+  if ((fed)); then
+    texts=()
+    for idx in "${indices[@]}"; do
+      if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
+        unquote_word "${raw_words[idx]}"
+        texts+=("${unquoted}")
+      fi
+    done
+    printed_text "${program}" "${texts[@]}"
+    if mentions_gated_command "${printed_text}"; then
+      refuse_if_refused_alone "a shell reading the text of ${program}" "${moved}${printed_text}"
+    fi
+    return 0
+  fi
+  # A here-string is a program when a shell reads it: `bash <<< 'git ...'`.
+  if shell_takes_text "${indices[@]}"; then
+    for idx in "${indices[@]}"; do
+      [[ "${kinds[idx]}" == target && "${redirects[idx]}" == *'<<<' ]] || continue
+      unquote_word "${raw_words[idx]}"
+      if mentions_gated_command "${unquoted}"; then
+        refuse_if_refused_alone "${program}" "${moved}${unquoted}"
+      fi
+    done
+  fi
   # `eval` runs its words as a command line in this shell, so a directory
   # change or an assignment of HOME, PATH or the git settings variables it
   # makes holds for every command after it: `eval 'cd /tmp'; git diff -- x
@@ -4425,6 +4532,21 @@ unlisted_program_refusal() {
 # backtick substitution is a command of its own, and the command around it
 # goes on after it, the way the name scan reads it: in `setarch x86_64
 # $(true) gh pr view ...` gh is still setarch's word.
+#
+# First, whether any of them is a shell that takes its program from text. Which
+# pipe leads to it is not traced (`echo '...' | cat | sh`, `{ echo '...'; } |
+# sh`, `bash <(echo '...')`): text that would pass as a command passes anyway.
+# Text from a file, or from a program other than echo and printf, is not read.
+text_shell=0
+current=()
+for ((idx = 0; idx <= ${#words[@]}; idx++)); do
+  if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
+    current+=("${idx}")
+    continue
+  fi
+  ((${#current[@]})) && shell_takes_text "${current[@]}" && text_shell=1
+  current=()
+done
 current=()
 outer_commands=()
 in_backtick=0
