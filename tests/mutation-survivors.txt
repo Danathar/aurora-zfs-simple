@@ -170,3 +170,20 @@
 # unlisted_program_refusal's callers read no status, as add_heredoc_reread's do
 # not, so the status returned for a program that only prints reaches nothing.
 .claude/hooks/gate-git-diff.sh	return 0	((text_shell)) && [[ "${only}" == echo || "${only}" == printf ]] || return 0
+#
+# fn_body_end is only ever set by index and read with a default, so dropping
+# its empty declaration changes nothing.
+.claude/hooks/gate-git-diff.sh	delete	fn_body_end=()    # per entry that opened a group: the entry that closed it
+#
+# printed_text's `local` line already leaves `printed` unset at each call. The
+# echo branch never reads it, and the printf loop appends to it (`+=` starts an
+# unset name empty) before the one line that reads it.
+.claude/hooks/gate-git-diff.sh	delete	printed=''
+#
+# printed_text's caller reads no status, so the one returned for `printf -v`
+# reaches nothing. Deleting that line is caught by a row.
+.claude/hooks/gate-git-diff.sh	return 0	[[ "${1-}" == -v* ]] && return 0 # assigns a variable and prints nothing
+#
+# The same for the status unlisted_program_refusal returns once the text of an
+# echo or printf is read: no caller reads it.
+.claude/hooks/gate-git-diff.sh	return 0	((names == 1 && ${#feeders[@]})) && return 0
