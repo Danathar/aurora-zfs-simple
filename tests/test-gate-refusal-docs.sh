@@ -121,6 +121,7 @@ an extglob pattern standing in for a path.|SHELLCHECK_READ_MSG|`shellcheck - < @
 an extglob pattern standing in for a path.|GIT_STDIN_MSG|`git log --stdin < @(.env)`|git log --stdin < @(.env)
 an extglob pattern standing in for a path.|BASH_EXPAND_MSG|`bash -n @(+n) -c COMMAND`|bash -n @(+n) -c COMMAND
 an extglob pattern standing in for a path.|PODMAN_EXPAND_MSG|`podman images @(--cpu-profile=cosign.pub)`|podman images @(--cpu-profile=cosign.pub)
+text handed to a shell.|TEXT_ESCAPE_MSG|what the shell reads cannot be worked out|printf 'git log --out\160ut=FILE\n' | sh
 EOF
 )"
 
@@ -134,6 +135,7 @@ an extglob pattern standing in for a path.|a quoted (`'@(x)'`)|shellcheck '@(x)'
 an extglob pattern standing in for a path.|or escaped (`\@(x)`)|shellcheck \@(x)
 a gated command behind a program the gate does not step over.|`setarch x86_64 git diff HEAD` is unaffected|setarch x86_64 git diff HEAD
 taking git's settings environment away.|(`unset FOO`) is unaffected|unset FOO
+text handed to a shell.|`printf 'git log -1\n'|printf 'git log -1\n' | sh
 EOF
 )"
 

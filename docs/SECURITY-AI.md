@@ -273,6 +273,17 @@ the command name alone would have looked fine:
   Turning on the shell option that exports every assignment is refused ahead
   of a gated command however it is spelled: `set -a`, `shopt -so allexport`,
   or a shell started with it (`bash -a -c '...'`, `sh -o allexport -c '...'`).
+  An export is refused as well when git runs after it behind another program
+  or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
+  An assignment on a call of such a function is refused too:
+  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`.
+- **text handed to a shell.** `echo 'git log --output=FILE' | sh`, the same
+  with `printf`, and `bash <<< '...'` run the text as commands, so it is read
+  as if it were typed. `printf 'git log -1\n' | sh` passes. An escape other
+  than `\n`, `\t` and `\\` that makes a character or ends the output, or a
+  `printf` conversion other than `%s`, `%b` and `%%`, is refused there, since
+  what the shell reads cannot be worked out. Text a shell reads
+  from a file, or from a program other than `echo` and `printf`, is not read.
 - **a git option that reads a file.** `git --shallow-file FILE` reads FILE
   as the shallow-commit list before any subcommand runs, and git's error
   quotes the line it cannot parse, so `git --shallow-file .env log -1`
@@ -293,7 +304,9 @@ the command name alone would have looked fine:
   as a command of its own and refused when it would be refused alone. A
   command that passes alone still passes:
   `setarch x86_64 git diff HEAD` is unaffected. `echo`, `printf`, `grep`
-  and `rg` print or match their arguments and are not read. Reading the
+  and `rg` print or match their arguments and are not read, except that
+  `echo` and `printf` text is read when a shell in the same string takes its
+  commands from text (**text handed to a shell** above). Reading the
   command again counts against the 10-second budget above. The search for a
   gated name looks again with quote marks, backslashes and braces taken out,
   and matches a word holding a glob character as a pattern, since the shell

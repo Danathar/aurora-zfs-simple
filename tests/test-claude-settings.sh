@@ -2930,6 +2930,210 @@ corpus_row allow "1 env: shopt on another option" "shopt -s extglob; git log -1"
 corpus_row allow "1 env: shopt allexport after the command" "git log -1; shopt -so allexport"
 corpus_row allow "1 env: bash -eo pipefail -c" "bash -eo pipefail -c 'git log -1'"
 corpus_row allow "1 env: -a as an argument of the string" "bash -c 'git log -1' x -a"
+# An export reaches git behind another program, in a function written before it,
+# and when `builtin` or `command` stands before the export (#623).
+corpus_row refuse "1 env: export, then a child shell" \
+    "export GIT_EXTERNAL_DIFF=/tmp/prog; bash -c 'git diff HEAD'"
+corpus_row refuse "1 env: export, then a wrapper program" \
+    "export GIT_EXTERNAL_DIFF=/tmp/prog; setarch x86_64 git diff HEAD"
+corpus_row refuse "1 env: export, then a function that runs git" \
+    "f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export, then a function that calls one" \
+    "f() { git diff HEAD; }; g() { f; }; export GIT_EXTERNAL_DIFF=/tmp/prog; g"
+corpus_row refuse "1 env: builtin export" \
+    "builtin export GIT_EXTERNAL_DIFF=/tmp/prog; git diff HEAD"
+corpus_row refuse "1 env: command export, quoted" \
+    "command export 'GIT_EXTERNAL_DIFF=/tmp/prog'; git diff HEAD"
+corpus_row allow "1 env: export after the child shell" \
+    "bash -c 'git log -1'; export FOO=1"
+corpus_row allow "1 env: export, then a child shell with no git" \
+    "export FOO=1; bash -c 'echo hi'"
+corpus_row allow "1 env: export after the function call" \
+    "f() { git log -1; }; f; export FOO=1"
+corpus_row allow "1 env: builtin export with no git after it" \
+    "git log -1; builtin export FOO=1"
+
+# Text that echo, printf or a here-string hands a shell is a program (#623).
+corpus_row refuse "1 text: echo to sh" \
+    "echo 'git log --output=x -1' | sh"
+corpus_row refuse "1 text: echo -e to bash" \
+    "echo -e 'git log --output=x -1' | bash"
+corpus_row refuse "1 text: echo of plain words" \
+    "echo git log --output=x -1 | bash"
+corpus_row refuse "1 text: a printf format" \
+    "printf 'git log --output=x -1\\n' | sh"
+corpus_row refuse "1 text: a printf format of two lines" \
+    "printf 'echo hi\\ngit log --output=x -1\\n' | sh"
+corpus_row refuse "1 text: printf arguments" \
+    "printf '%s\\n' 'echo hi' 'git log --output=x -1' | sh"
+corpus_row refuse "1 text: an argument inside a printf format" \
+    "printf 'git log %s -1\\n' --output=x | sh"
+corpus_row refuse "1 text: a %b argument" \
+    "printf -- 'git log %b -1' --output=x | sh"
+corpus_row refuse "1 text: through another program" \
+    "echo 'git log --output=x -1' | cat | sh"
+corpus_row refuse "1 text: from a group" \
+    "{ echo 'git log --output=x -1'; } | sh"
+corpus_row refuse "1 text: bash -s" \
+    "echo 'git log --output=x -1' | bash -s"
+corpus_row refuse "1 text: bash -" \
+    "echo 'git log --output=x -1' | bash -"
+corpus_row refuse "1 text: a shell with options" \
+    "echo 'git log --output=x -1' | bash -o pipefail"
+corpus_row refuse "1 text: a shell with --rcfile" \
+    "echo 'git log --output=x -1' | bash --rcfile f --norc"
+corpus_row refuse "1 text: a shell behind a wrapper" \
+    "echo 'git log --output=x -1' | sudo /bin/sh"
+corpus_row refuse "1 text: xargs sh -c" \
+    "echo 'git log --output=x -1' | xargs -0 sh -c"
+corpus_row refuse "1 text: a process substitution" \
+    "bash <(echo 'git log --output=x -1')"
+corpus_row refuse "1 text: source of a process substitution" \
+    "source <(echo 'git log --output=x -1')"
+corpus_row refuse "1 text: source /dev/stdin" \
+    "echo 'git log --output=x -1' | source /dev/stdin"
+corpus_row refuse "1 text: bash /dev/fd/0" \
+    "echo 'git log --output=x -1' | bash /dev/fd/0"
+corpus_row refuse "1 text: a here-string" \
+    "bash <<< 'git log --output=x -1'"
+corpus_row refuse "1 text: after an export" \
+    "export GIT_EXTERNAL_DIFF=/tmp/prog; echo 'git diff HEAD' | sh"
+corpus_row refuse "1 text: after a cd" \
+    "cd /tmp && echo 'git log -1' | sh"
+corpus_row allow "1 text: a command that passes alone" \
+    "printf 'git log -1\\n' | sh"
+corpus_row allow "1 text: a here-string that passes alone" \
+    "bash <<< 'git log -1'"
+corpus_row allow "1 text: no shell reads it" \
+    "echo 'git log --output=x -1' | cat"
+corpus_row allow "1 text: a shell's name as an argument" \
+    "echo 'git log --output=x -1' | grep sh"
+corpus_row allow "1 text: a shell with a script file" \
+    "echo 'git log --output=x -1' | bash tests/run-tests.sh"
+corpus_row allow "1 text: a shell with -c" \
+    "echo 'git log --output=x -1' | bash -c 'cat'"
+corpus_row allow "1 text: source of a file" \
+    "echo 'git log --output=x -1' | source tests/lib/assert.sh"
+corpus_row allow "1 text: a here-string to another program" \
+    "cat <<< 'git log --output=x -1'"
+corpus_row allow "1 text: text with no git" \
+    "echo 'ls -l' | sh"
+corpus_row refuse "1 text: a wrapper whose argument is named echo" \
+    "echo 'git log --output=x -1' | flock echo sh"
+corpus_row allow "1 text: a git argument named sh" \
+    "echo 'git log --output=x -1'; git log -1 -- sh"
+corpus_row allow "1 text: a script file after an option's value" \
+    "echo 'git log --output=x -1' | bash -o pipefail tests/run-tests.sh"
+corpus_row allow "1 text: a shell with -c and no string" \
+    "echo 'git log --output=x -1' | bash -c"
+corpus_row allow "1 text: a printf format filled once" \
+    "printf 'cd %s && git log -1\\n' tests | sh"
+# An empty printf once crashed the hook, and a crash does not refuse (exit 1).
+corpus_row refuse "1 text: an empty printf, then a child shell" \
+    "printf | sh; bash -c 'git log --output=out'"
+corpus_row refuse "1 text: printf -- with no format" \
+    "printf -- | sh; bash -c 'git diff /dev/null .env'"
+corpus_row allow "1 text: an empty printf alone" \
+    "printf | sh"
+corpus_row refuse "1 text: a tab in a printf format" \
+    "printf 'git\\tlog\\t--output=out\\n' | sh"
+corpus_row refuse "1 text: a tab under echo -e" \
+    "echo -e 'git\\tlog\\t--output=out' | sh"
+corpus_row refuse "1 text: a tab in a %b argument" \
+    "printf '%b' 'git\\tlog --output=out' | sh"
+corpus_row refuse "1 text: a backslash bash's echo keeps" \
+    "echo 'git log --outpu\\t=out' | bash"
+corpus_row refuse "1 text: an octal escape" \
+    "printf 'git log --out\\160ut=out\\n' | sh"
+corpus_row refuse "1 text: a hex escape" \
+    "echo -e 'git log --outp\\x75t=out' | bash"
+corpus_row refuse "1 text: an escaped quote in a printf format" \
+    "printf 'git log \\\"--output=out\\\"\\n' | sh"
+corpus_row refuse "1 text: a %c conversion" \
+    "printf 'git log --%c%s=out\\n' output utput | sh"
+corpus_row refuse "1 text: a %s with a width" \
+    "printf 'git log %5s\\n' --output=out | sh"
+corpus_row allow "1 text: %% in a format" \
+    "printf 'git log -1 %%\\n' | sh"
+corpus_row allow "1 text: echo -e that passes alone" \
+    "echo -e 'git log -1\\n' | sh"
+corpus_row allow "1 text: an octal escape no shell reads" \
+    "printf '\\160\\n' | cat"
+corpus_row refuse "1 text: printf behind command" \
+    "command printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: printf behind env" \
+    "env printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: printf behind timeout" \
+    "timeout 5 printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: a tab, printf behind command" \
+    "command printf 'git\\tlog\\t--output=out\\n' | sh"
+corpus_row refuse "1 text: echo -e behind env" \
+    "env echo -e 'git\\tlog\\t--output=out' | sh"
+corpus_row refuse "1 text: /usr/bin/printf behind two wrappers" \
+    "timeout 5 env /usr/bin/printf 'git log %s\\n' --output=out | sh"
+corpus_row refuse "1 text: an octal escape behind a wrapper" \
+    "command printf 'git log --out\\160ut=out\\n' | sh"
+corpus_row allow "1 text: printf behind command" \
+    "command printf 'git log -1\\n' | sh"
+corpus_row allow "1 text: echo behind env" \
+    "env echo git log -1 | sh"
+corpus_row allow "1 text: a git argument named printf" \
+    "timeout 5 git log --grep printf -1 | sh"
+
+# A function body gets the environment of the call, whatever runs git in it.
+corpus_row refuse "1 env: export after a body with a child shell" \
+    "f() { bash -c 'git diff'; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export after a body with a wrapper" \
+    "f() { setarch x86_64 git diff; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export after a body that feeds a shell" \
+    "f() { echo 'git diff' | sh; }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "1 env: export, then a caller of a child-shell body" \
+    "f() { bash -c 'git diff'; }; g() { f; }; export GIT_EXTERNAL_DIFF=/tmp/prog; g"
+corpus_row refuse "1 env: an assignment on a function call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
+corpus_row refuse "1 env: an assignment on a call, a child shell in the body" \
+    "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
+corpus_row refuse "1 env: an assignment on a caller, behind time" \
+    "f() ( setarch x86_64 git diff ); g() { f; }; X=1 time g"
+corpus_row allow "1 env: export after a child-shell function call" \
+    "f() { bash -c 'git log -1'; }; f; export FOO=1"
+corpus_row allow "1 env: a child-shell body that is not called" \
+    "f() { bash -c 'git log -1'; }; export FOO=1"
+corpus_row allow "1 env: an assignment on a call with no git" \
+    "f() { echo hi; }; FOO=1 f"
+# A function called with an assignment changes nothing for a command that
+# stands after its body, and an assignment-shaped word of an earlier command is
+# not on the call.
+corpus_row allow "1 env: a child shell between a body and its call" \
+    "f() { echo hi; }; bash -c 'git log -1'; FOO=1 f"
+corpus_row allow "1 env: an assignment-shaped argument before a function call" \
+    "echo FOO=1; f() { git log -1; }; f"
+
+# Each echo or printf is read on its own, with nothing left from the one before.
+corpus_row allow "1 text: two echoes that name an option only together" \
+    "echo 'git log -1'; echo ' --output=out' | sh"
+corpus_row allow "1 text: printf -v after an echo and an export" \
+    "echo 'git log -1' | sh; export FOO=1; printf -v x hi"
+corpus_row refuse "1 text: printf behind a wrapper whose argument is named echo" \
+    "flock echo printf '\\tFOO=1\\tgit\\tlog\\t-1' | sh"
+# bash's printf takes the rest of a -v word as a variable's name and prints
+# nothing, whatever that word holds.
+corpus_row allow "1 text: the name in a printf -v word" \
+    "printf '-v\\ngit log --output=out\\n' | sh"
+corpus_row refuse "1 text: a %b format used again" \
+    "printf '%b' 'echo hi\\n' 'git log --output=out' | sh"
+corpus_row refuse "1 text: a printf format with no escape" \
+    "printf 'git log --output=out' | sh"
+# Behind xargs the command's own arguments are not names, so echo is a file.
+corpus_row allow "1 text: a file named echo behind xargs" \
+    "timeout 5 xargs cat echo 'git\\tlog\\t--output=out' | sh"
+# The shell runs the inner echo, which prints the assignment and the git.
+corpus_row allow "1 text: an echo of an echo" \
+    "echo echo 'FOO=1 git log -1' | sh"
+corpus_row refuse "1 text: a here-string behind a wrapper's argument named echo" \
+    "flock echo sh <<< 'git log --output=out'"
+corpus_row allow "1 text: an output file named like a command" \
+    "echo ls | sh >'git log --output=out'"
 
 # 10b. shape 2: a redirection. Every operator with a `>` in it opens its target
 # for writing before the command runs, `<>` included; a bare `<` hands the
