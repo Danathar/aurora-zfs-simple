@@ -1211,6 +1211,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   target) continue ;;
   *) ;;
   esac
+  # `if [[ a ]] then git diff HEAD; fi`: bash reads `then` or `do` straight
+  # after the `]]`, so a command name follows. Any `]]` before one of the two
+  # is read this way, which only holds more words to the name rules.
+  if [[ "${raw_words[idx]}" == ']]' && "${raw_words[idx + 1]-}" == @(then|do) ]]; then
+    command_word_pending=1
+    continue
+  fi
   ((command_word_pending)) || continue
   raw_word="${raw_words[idx]}"
   word="${words[idx]}"
@@ -2559,7 +2566,7 @@ eval_calls_checked_function() {
 group_command=1
 group_function=0 # `function` was just read: the next word is the definition's name
 group_time=0     # the word just read is `time`, or its `-p`
-cond_depth=0     # `[[` read where a command name stands, with no `]]` yet
+cond_open=()     # per group depth: 1 after a reserved `[[`, until its `]]`
 for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   after_group_time=${group_time}
@@ -2592,8 +2599,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   fi
   # `]]` ends a `[[ ... ]]`, after which bash takes a closing word as it does
   # after a group: `f() { git diff HEAD; [[ a ]] }` is closed.
-  if ((cond_depth)) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
-    cond_depth=$((cond_depth - 1))
+  if ((${cond_open[${#group_kinds[@]}]:-0})) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
+    cond_open[${#group_kinds[@]}]=0
     group_command=2
     continue
   fi
@@ -2728,7 +2735,16 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ;;
     function) group_function=1 ;;
     '[[')
-      cond_depth=$((cond_depth + 1))
+      # Bash does not reserve `[[` after an assignment or a redirection:
+      # there it is a command's name, and a later `]]` ends nothing.
+      k=$((idx - 1))
+      while ((k >= 0)) && [[ "${raw_words[k]}" == @(time|-p|--) ]]; do
+        k=$((k - 1))
+      done
+      if ((k < 0)) || { [[ "${kinds[k]}" != target ]] &&
+        ! [[ "${words[k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; }; then
+        cond_open[${#group_kinds[@]}]=1
+      fi
       group_command=0
       ;;
     '!' | then | else | elif | do) ;;

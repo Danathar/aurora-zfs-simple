@@ -3184,6 +3184,30 @@ corpus_row refuse "2 redirection: a body ending in ]] }, with a group in the tes
     "f() { git diff HEAD; [[ ( a ) && b ]] }; f >.env"
 corpus_row refuse "2 redirection: a } after ]] as an argument" \
     "{ echo ]] }; git diff HEAD; } >.env"
+corpus_row refuse "2 redirection: [[ read twice before one ]]" \
+    '{ [[ a && [[ ]]; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: [[ after an assignment" \
+    '{ X=1 [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: [[ after a redirection" \
+    '{ >x [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: [[ behind time after an assignment" \
+    '{ X=1 time [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: a body with a [[ inside a substitution in a [[" \
+    'f() { git diff HEAD; [[ -n $([[ a ]]) ]] }; f >.env'
+corpus_row refuse "2 redirection: git straight after ]] then" \
+    'if [[ a ]] then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git straight after ]] do" \
+    'while [[ a ]] do git diff HEAD; break; done >out'
+corpus_row refuse "2 redirection: a setting on git after ]] then" \
+    'if [[ a ]] then GIT_EXTERNAL_DIFF=./prog git diff; fi'
+corpus_row refuse "2 redirection: git after a substitution holding ]] then ]] then" \
+    'if [[ -n $(echo ]]) ]] then git diff HEAD; fi >out'
+corpus_row allow "2 redirection: git after ]] then with no redirection" \
+    'if [[ a ]] then git diff HEAD; fi'
+corpus_row allow "2 redirection: then as an argument of echo" \
+    'echo then *.sh'
+corpus_row allow "2 redirection: a body ending in a timed ]] }, called plainly" \
+    'f() { git diff HEAD; time [[ a ]] }; f'
 corpus_row allow "2 redirection: a body ending in ]] } with no git" \
     "f() { [[ a ]] }; git diff HEAD; f >out"
 corpus_row allow "2 redirection: a body ending in ]] }, called plainly" \

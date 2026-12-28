@@ -187,3 +187,8 @@
 # The same for the status unlisted_program_refusal returns once the text of an
 # echo or printf is read: no caller reads it.
 .claude/hooks/gate-git-diff.sh	return 0	((names == 1 && ${#feeders[@]})) && return 0
+#
+# An unset array element reads as 0 and the first write creates the array, so
+# the line only keeps a value from the environment out, and one there closes no
+# group at depth 0.
+.claude/hooks/gate-git-diff.sh	delete	cond_open=()     # per group depth: 1 after a reserved `[[`, until its `]]`
