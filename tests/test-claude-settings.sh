@@ -3224,6 +3224,66 @@ corpus_row allow "2 redirection: a body ending in ) } with no git" \
     "f() { (echo hi) }; git diff HEAD; f >out"
 corpus_row allow "2 redirection: a body ending in ) }, called plainly" \
     "f() { (git diff HEAD) }; f"
+# A `]]` or a `)` that is plain text ends nothing, so the group around it is
+# still open at the `}` after it.
+corpus_row refuse "2 redirection: [[ behind ! after an assignment" \
+    '{ X=1 ! [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: [[ behind ! after a redirection" \
+    '{ >x ! [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: [[ behind then after an assignment" \
+    '{ X=1 then [[ a; echo ]] }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: a setting on a body with a [[ argument" \
+    'f() { X=1 ! [[ a; echo ]] }; git diff; }; GIT_EXTERNAL_DIFF=./prog f'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a [[ inside backticks" \
+    '{ echo `[[ a`; echo ]] }; git diff HEAD; } >.env'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a ]] inside backticks in a [[" \
+    '{ [[ -n `echo ]] }` ]]; git diff HEAD; } >.env'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a ]] inside a substitution in a [[" \
+    '{ [[ -n $(echo ]] }) ]]; git diff HEAD; } >.env'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a ]] inside a default value" \
+    '{ [[ -n ${x:- ]] } ]]; git diff HEAD; } >.env'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a setting on a body with a ]] in a default value" \
+    'f() { [[ -n ${x:- ]] } ]]; git diff; }; GIT_EXTERNAL_DIFF=./prog f'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row refuse "2 redirection: a ) inside a default value" \
+    '{ echo ${x:-(a) }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: a ) inside a pattern in a [[" \
+    '{ [[ a =~ (x)} ]]; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: a case after ]] do as arguments" \
+    'echo ]] do case; { git diff HEAD; } >out'
+# The other reserved words bash takes straight after `]]`.
+corpus_row refuse "2 redirection: git straight after ]] else" \
+    'if [[ "" ]]; then [[ a ]] else git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git straight after ]] elif" \
+    'if [[ "" ]]; then [[ a ]] elif git diff HEAD; then :; fi >out'
+corpus_row refuse "2 redirection: a setting on git after ]] else" \
+    'if false; then [[ a ]] else GIT_EXTERNAL_DIFF=./prog git diff; fi'
+corpus_row refuse "2 redirection: git after ]] } then" \
+    'if { [[ a ]] } then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git after ]] fi then" \
+    'if if [[ a ]] then [[ b ]] fi then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git after ]] done then" \
+    'if while [[ a ]] do [[ b ]] done then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git after ]] esac then" \
+    'if case x in x) [[ a ]] esac then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: a body ending in an empty case" \
+    'f() { git diff HEAD; case x in esac }; f >.env'
+corpus_row allow "2 redirection: git after ]] else with no redirection" \
+    'if false; then [[ a ]] else git diff HEAD; fi'
+corpus_row allow "2 redirection: git after ]] } then with no redirection" \
+    'if { [[ a ]] } then git diff HEAD; fi'
+corpus_row allow "2 redirection: a function called before its body is read" \
+    'f >out; f() { git diff HEAD; }'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
+corpus_row allow "2 redirection: a } argument after a substitution, then a write" \
+    '{ git log -1; echo $( { :; } ) } >out; }'
+corpus_row allow "2 redirection: a } argument after a process substitution, then a write" \
+    '{ git log -1; echo <(:) } >out; }'
 
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \

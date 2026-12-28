@@ -1211,10 +1211,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   target) continue ;;
   *) ;;
   esac
-  # `if [[ a ]] then git diff HEAD; fi`: bash reads `then` or `do` straight
-  # after the `]]`, so a command name follows. Any `]]` before one of the two
-  # is read this way, which only holds more words to the name rules.
-  if [[ "${raw_words[idx]}" == ']]' && "${raw_words[idx + 1]-}" == @(then|do) ]]; then
+  # `if [[ a ]] then git diff HEAD; fi`: bash reads a reserved word straight
+  # after the `]]`, so a command name follows it, or follows the next one
+  # (`if { [[ a ]] } then git ...`). Any `]]` before one of these is read this
+  # way, which only holds more words to the name rules.
+  if [[ "${raw_words[idx]}" == ']]' && "${raw_words[idx + 1]-}" == @(then|do|else|elif|'}'|fi|done|esac) ]]; then
     command_word_pending=1
     continue
   fi
@@ -2559,16 +2560,37 @@ eval_calls_checked_function() {
   return 1
 }
 
-# 1 where the next word stands where a command name does. 2 straight after a
-# group ended, where bash takes only a reserved word that ends or continues the
-# group around it: `f() { (git diff HEAD) }` and `{ { git diff HEAD; } }` need
-# no `;` before the last `}` (#626).
+# The string is read twice, and refused when either reading refuses it.
+#
+# Bash takes a reserved word that ends or continues a group straight after an
+# inner group or a `[[ ... ]]` ends, with no `;` between them: `f() { (git diff
+# HEAD) }`, `{ { git diff HEAD; } }`, `f() { git diff HEAD; [[ a ]] }` (#626).
+# The first reading takes every such word that way. But a `)` or a `]]` can be
+# plain text too (`echo ]] }`, `[[ a =~ (x)} ]]`, `${x:- ]] }`), and the `}`
+# after it then ends nothing. Telling the two apart needs bash's own parser,
+# and a wrong guess ends a group early and loses the redirection on its real
+# end. So the plain reading takes such a word as an argument every time, and
+# a group stays open until a closing word stands where a command name does.
+# What the first reading gets wrong can only add a refusal, never remove one.
+#
+# group_command is 1 where the next word stands where a command name does, and
+# 2 straight after a `)`, a `]]` or a word that ended a group.
+plain_reading=0
 group_command=1
 group_function=0 # `function` was just read: the next word is the definition's name
 group_time=0     # the word just read is `time`, or its `-p`
-cond_open=()     # per group depth: 1 after a reserved `[[`, until its `]]`
 for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
-for ((idx = 0; idx < ${#words[@]}; idx++)); do
+for ((idx = 0; ; idx++)); do
+  if ((idx >= ${#words[@]})); then
+    ((plain_reading || ! ${#words[@]})) && break
+    # Start again with nothing open and no function known. `fn_late` and the
+    # names in `fn_body_names` are kept: each only adds a refusal further on.
+    plain_reading=1
+    group_kinds=() group_starts=() group_writes=() group_reads=() case_states=()
+    fn_def_name='' fn_writes=' ' fn_reads=' ' fn_body_calls=() fn_body_end=()
+    group_command=1 group_function=0 group_time=0 for_brace_pending=0
+    idx=0
+  fi
   after_group_time=${group_time}
   group_time=0
   was_for_brace_pending=${for_brace_pending}
@@ -2593,14 +2615,11 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   raw="${raw_words[idx]}"
   if ((group_command == 2)) && [[ "${kinds[idx]}" == word ]]; then
     case "${raw}" in
-    '}' | 'fi' | 'done' | 'esac' | then | else | elif | do) group_command=1 ;;
+    '}' | 'fi' | 'done' | 'esac' | then | else | elif | do) group_command=$((! plain_reading)) ;;
     *) group_command=0 ;;
     esac
   fi
-  # `]]` ends a `[[ ... ]]`, after which bash takes a closing word as it does
-  # after a group: `f() { git diff HEAD; [[ a ]] }` is closed.
-  if ((${cond_open[${#group_kinds[@]}]:-0})) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
-    cond_open[${#group_kinds[@]}]=0
+  if ((! plain_reading)) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
     group_command=2
     continue
   fi
@@ -2734,19 +2753,6 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       group_command=2
       ;;
     function) group_function=1 ;;
-    '[[')
-      # Bash does not reserve `[[` after an assignment or a redirection:
-      # there it is a command's name, and a later `]]` ends nothing.
-      k=$((idx - 1))
-      while ((k >= 0)) && [[ "${raw_words[k]}" == @(time|-p|--) ]]; do
-        k=$((k - 1))
-      done
-      if ((k < 0)) || { [[ "${kinds[k]}" != target ]] &&
-        ! [[ "${words[k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; }; then
-        cond_open[${#group_kinds[@]}]=1
-      fi
-      group_command=0
-      ;;
     '!' | then | else | elif | do) ;;
     time) group_time=1 ;;
     coproc)
