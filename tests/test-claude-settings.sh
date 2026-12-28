@@ -3192,6 +3192,7 @@ corpus_row refuse "2 redirection: [[ after a redirection" \
     '{ >x [[ a; echo ]] }; git diff HEAD; } >.env'
 corpus_row refuse "2 redirection: [[ behind time after an assignment" \
     '{ X=1 time [[ a; echo ]] }; git diff HEAD; } >.env'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
 corpus_row refuse "2 redirection: a body with a [[ inside a substitution in a [[" \
     'f() { git diff HEAD; [[ -n $([[ a ]]) ]] }; f >.env'
 corpus_row refuse "2 redirection: git straight after ]] then" \
@@ -3200,6 +3201,7 @@ corpus_row refuse "2 redirection: git straight after ]] do" \
     'while [[ a ]] do git diff HEAD; break; done >out'
 corpus_row refuse "2 redirection: a setting on git after ]] then" \
     'if [[ a ]] then GIT_EXTERNAL_DIFF=./prog git diff; fi'
+# shellcheck disable=SC2016 # the command is test text, not to be expanded
 corpus_row refuse "2 redirection: git after a substitution holding ]] then ]] then" \
     'if [[ -n $(echo ]]) ]] then git diff HEAD; fi >out'
 corpus_row allow "2 redirection: git after ]] then with no redirection" \
