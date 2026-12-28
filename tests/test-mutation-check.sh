@@ -211,8 +211,29 @@ printf 'sleep 2\n' >>"${WORK_DIR}/budget/tests/test-boot-test.sh"
 sed -i 's/^echo "${answer}"$/echo "${answer}"\necho done >\&2/' "${WORK_DIR}/budget/ci/boot-test.sh"
 sed -i 's/== yes ]]/== yes ]] || [[ "${1:-}" == y ]]/' "${WORK_DIR}/budget/ci/boot-test.sh"
 output="$(run_check "${WORK_DIR}/budget" MUTATION_BUDGET=1)"
-assert_status "edits left unchecked when the budget runs out fail the run" 2 "$?"
+assert_status "edits left unchecked when the budget runs out have an exit status of their own" 3 "$?"
 assert_contains "the unchecked edits are counted" "${output}" "ran out of budget"
+
+# The workflow step decides what each exit status does to the pull request.
+# Only running out of time passes, with a warning. The step's own run: body is
+# taken out of build.yml and run against a stand-in for the script.
+step_root="${WORK_DIR}/step"
+mkdir -p "${step_root}/tests"
+printf '#!/usr/bin/env bash\nexit "${FAKE_STATUS}"\n' >"${step_root}/tests/mutation-check.sh"
+chmod +x "${step_root}/tests/mutation-check.sh"
+step_body="$("${WORKFLOW_PYTHON:-python3}" - "${SCRIPT_DIR}/../.github/workflows/build.yml" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["jobs"]["mutation"]["steps"]
+print(next(s["run"] for s in steps if s.get("name") == "Edit changed lines and run their tests"))
+PY
+)"
+assert_contains "the mutation step runs the script" "${step_body}" "./tests/mutation-check.sh"
+for row in '0 0' '1 1' '2 2' '3 0'; do
+    read -r fake want <<<"${row}"
+    output="$(cd "${step_root}" && FAKE_STATUS="${fake}" BASE_REF=main bash -e -o pipefail -c "${step_body}" 2>&1)"
+    assert_status "the mutation step ends ${want} when the script exits ${fake}" "${want}" "$?"
+done
+assert_contains "running out of time leaves a warning on the run" "${output}" "::warning::"
 
 new_fixture "${WORK_DIR}/jobs"
 output="$(run_check "${WORK_DIR}/jobs" MUTATION_JOBS=0)"
