@@ -187,3 +187,19 @@
 # The same for the status unlisted_program_refusal returns once the text of an
 # echo or printf is read: no caller reads it.
 .claude/hooks/gate-git-diff.sh	return 0	((names == 1 && ${#feeders[@]})) && return 0
+#
+# The scan for shells that read text. No line sets `current` or `joined`
+# before it, and an unset array takes `+=` and expands to nothing as an empty
+# one does, so without these lines the first word creates them.
+.claude/hooks/gate-git-diff.sh	delete	current=() # the words since the last separator
+.claude/hooks/gate-git-diff.sh	delete	joined=()  # the words of the whole command, around anything nested in it
+#
+# The command-name scan leaves in_backtick at 0 after each closing backtick,
+# so it is 1 at the start of a later scan only when a backtick is never
+# closed, and bash runs nothing of such a string.
+.claude/hooks/gate-git-diff.sh	delete	in_backtick=0
+#
+# note_text_shell's loop sets `at` before reading it, and every other function
+# that reads an `at` has its own, so without the line it becomes a global that
+# nothing else reads.
+.claude/hooks/gate-git-diff.sh	delete	local at

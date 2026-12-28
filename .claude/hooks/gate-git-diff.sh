@@ -2549,8 +2549,8 @@ eval_calls_checked_function() {
     [[ "${kinds[at]}" == word ]] || continue
     if ((in_eval)); then
       # Split twice: on everything but the plain name characters, which finds
-      # the name in `'f'`, and only on blanks and metacharacters, which keeps
-      # a name such as `f+g` or `f@g` whole.
+      # the name in `` echo `f` ``, and only on blanks and metacharacters,
+      # which keeps a name such as `f+g` or `f@g` whole.
       read -ra named <<<"${words[at]//[^A-Za-z0-9_.:-]/ }"
       read -ra whole <<<"${words[at]//[$' \t\n;&|<>()']/ }"
       named+=("${whole[@]}")
@@ -4194,7 +4194,7 @@ fi
 # its program from text this string may hold: standard input (`sh`, `bash -s`),
 # a process substitution or a /dev/fd path (`bash <(...)`, `source
 # /dev/stdin`), or, behind xargs, the string after `-c`. A shell given `-c` or
-# a script file runs that instead.
+# a script file runs that instead. `shell_at` is left at the shell's index.
 shell_takes_text() {
   local idx first=-1 names=0 word owed=0 shell='' xargs=0
   for idx in "$@"; do
@@ -4219,6 +4219,7 @@ shell_takes_text() {
       source | .) ((${command_names[idx]:-0})) && shell='source' ;;
       *) ;;
       esac
+      [[ -n "${shell}" ]] && shell_at=${idx}
       continue
     fi
     if ((owed)); then
@@ -4240,6 +4241,18 @@ shell_takes_text() {
     esac
   done
   [[ "${shell}" == program ]]
+}
+
+# The same, for a command that may set a variable to a path ending in a shell's
+# name. In `NAME=./sh sh` the reading above takes the assignment for the shell
+# and the real shell for its script file, so the command is read again without
+# its assignments. The first reading is kept: either one counts.
+command_takes_text() {
+  local at plain=()
+  for at in "$@"; do
+    [[ "${words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || plain+=("${at}")
+  done
+  shell_takes_text "$@" || shell_takes_text "${plain[@]}"
 }
 
 # The backslash escapes of $1, decoded into `decoded`. `\n`, `\t` and `\\` are
@@ -4470,7 +4483,7 @@ unlisted_program_refusal() {
   # A command that is echo or printf itself has nothing more to read.
   ((names == 1 && ${#feeders[@]})) && return 0
   # A here-string is a program when a shell reads it: `bash <<< 'git ...'`.
-  if shell_takes_text "${indices[@]}"; then
+  if command_takes_text "${indices[@]}"; then
     for idx in "${indices[@]}"; do
       [[ "${redirects[idx]}" == *'<<<' ]] || continue
       unquote_word "${raw_words[idx]}"
@@ -4745,18 +4758,15 @@ text_shell=0
 text_env=''
 note_text_shell() {
   local at
-  (($#)) && shell_takes_text "$@" || return 0
-  text_shell=1
-  for at in "$@"; do
-    case "${words[at]##*/}" in
-    bash | sh | dash | ksh | zsh | source | .) break ;;
-    *) ;;
-    esac
-    if ((${name_assignments[at]:-0})) ||
-      [[ "${words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
-      text_env='export exported; '
-    fi
-  done
+  if command_takes_text "$@"; then
+    text_shell=1
+    for at in "$@"; do
+      if ((${name_assignments[at]:-0})) ||
+        { ((at < shell_at)) && [[ "${words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; }; then
+        text_env='export exported; '
+      fi
+    done
+  fi
 }
 current=() # the words since the last separator
 joined=()  # the words of the whole command, around anything nested in it

@@ -3153,6 +3153,38 @@ corpus_row refuse "1 env: a process substitution as the value before a shell" \
     "echo 'git diff' | GIT_EXTERNAL_DIFF=<(echo x) sh"
 corpus_row refuse "1 env: env behind another program, before a shell that reads echo" \
     "echo 'git diff' | setarch x86_64 env GIT_EXTERNAL_DIFF=/tmp/prog bash"
+# The value may end in a shell's name, which does not make it the shell.
+corpus_row refuse "1 env: a value named sh before a shell that reads echo" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=./sh sh"
+corpus_row refuse "1 env: a value named bash before a shell with a here-string" \
+    "GIT_EXTERNAL_DIFF=./bash bash <<< 'git diff'"
+corpus_row refuse "1 env: a value ending in /. before the setting" \
+    "echo 'git diff' | A=/. GIT_EXTERNAL_DIFF=./prog sh"
+corpus_row refuse "1 env: a value named sh before a shell with a here-document" \
+    $'GIT_EXTERNAL_DIFF=./sh bash <<\'EOF\'\ngit diff\nEOF'
+corpus_row refuse "1 env: a value named sh, behind another program" \
+    "echo 'git diff' | setarch x86_64 env GIT_EXTERNAL_DIFF=./sh sh"
+corpus_row refuse "1 env: an output file named sh before the setting" \
+    "echo 'git diff' | 2>/tmp/sh GIT_EXTERNAL_DIFF=/tmp/prog sh"
+corpus_row refuse "1 text: an assignment-shaped argument that names a shell" \
+    "printf 'a:\\n\\tgit log --output=x -1\\n' | make -f - SHELL=/bin/sh"
+corpus_row allow "1 text: a value named sh before a shell with a script file" \
+    "echo 'git log --output=x -1' | A=./sh bash tests/run-tests.sh"
+corpus_row allow "1 text: a shell's name printed after another command" \
+    "true; echo sh; echo 'git log --output=x -1'"
+corpus_row allow "1 env: an assignment-shaped argument of a shell that reads echo" \
+    "echo 'git log -1' | sh -s FOO=1"
+# The words around a nested command are joined up, and only those.
+corpus_row refuse "1 env: a setting, then a backtick argument before the shell" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=/tmp/prog setarch \`uname -m\` bash"
+corpus_row refuse "1 text: a shell in a case on a shell's name" \
+    "echo 'git log --output=x -1' | case bash in (a) sh;; esac"
+corpus_row allow "1 env: an assignment outside a substitution that holds a shell" \
+    "FOO=1 true \$(bash <<< 'git log -1')"
+corpus_row allow "1 env: an assignment-shaped case word before a shell" \
+    "case FOO=1 in a) bash <<< 'git log -1';; esac"
+corpus_row refuse "1 env: an assignment before eval, the function called in backticks" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog eval 'echo \`f\`'"
 corpus_row allow "1 env: a substituted value in an earlier command" \
     "X=\$(echo p); echo 'git log -1' | sh"
 corpus_row allow "1 env: an assignment inside a substitution, then a shell" \
