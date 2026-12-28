@@ -3419,6 +3419,61 @@ corpus_row allow "1 env: a child shell's output file named like a function" \
     "f() { git log -1; }; export FOO=1; bash -c 'echo hi' >f"
 corpus_row allow "1 env: an export of two variables, with no child shell" \
     "f() { git log -1; }; export A=1 B=2; echo f"
+# The child shell may stand in a function written before the export and called
+# after it.
+corpus_row refuse "2 redirection: a child shell in a function written before the export" \
+    "f() { git diff HEAD; }; g() { bash -c f; }; export -f f; g >.env"
+corpus_row refuse "1 env: a setting on a call of such a function" \
+    "f() { git diff; }; g() { bash -c f; }; export -f f; GIT_EXTERNAL_DIFF=./p g"
+corpus_row refuse "2 redirection: such a function, called by another" \
+    "f() { git diff HEAD; }; g() { bash -c f; }; h() { g; }; export -f f; h >.env"
+corpus_row refuse "2 redirection: such a function, itself exported and named in a child shell" \
+    "f() { git diff HEAD; }; g() { bash -c f; }; export -f f g; bash -c g >.env"
+corpus_row allow "1 env: such a function whose child shell names no function" \
+    "f() { git log -1; }; g() { bash -c 'echo hi'; }; export A=1; g"
+corpus_row allow "1 env: such a function that is not called" \
+    "f() { git log -1; }; g() { bash -c f; }; export A=1"
+corpus_row allow "1 env: such a function called before the export" \
+    "f() { git log -1; }; g() { bash -c f; }; g; export A=1"
+corpus_row allow "1 env: such a function, and a call of another after the export" \
+    "f() { git log -1; }; g() { bash -c f; }; h() { echo hi; }; export A=1; h"
+
+# A process substitution or an array's values between a setting and the program
+# do not end the command, so the setting still reaches it (#626).
+corpus_row refuse "1 env: a setting, then a process substitution before bash -c" \
+    "GIT_EXTERNAL_DIFF=./p A=<(echo x) bash -c 'git diff'"
+corpus_row refuse "1 env: env with a setting, then a process substitution before bash -c" \
+    "env GIT_EXTERNAL_DIFF=./p A=<(echo x) bash -c 'git diff'"
+corpus_row refuse "1 env: env behind another program, the same" \
+    "setarch x86_64 env GIT_EXTERNAL_DIFF=./p A=<(echo x) bash -c 'git diff'"
+corpus_row refuse "1 env: a setting, then a process substitution before another program" \
+    "GIT_EXTERNAL_DIFF=./p A=<(echo x) setarch x86_64 git diff"
+corpus_row refuse "1 env: a setting, then an output process substitution before bash -c" \
+    "GIT_EXTERNAL_DIFF=./p A=>(cat) bash -c 'git diff'"
+corpus_row refuse "1 env: a setting, then an empty process substitution before bash -c" \
+    "GIT_EXTERNAL_DIFF=./p X=<(echo) bash -c 'git diff'"
+corpus_row refuse "1 env: a setting, then a subshell in a process substitution" \
+    "GIT_EXTERNAL_DIFF=./p A=<( (echo x) ) bash -c 'git diff'"
+corpus_row refuse "1 env: a setting, then an array before bash -c" \
+    "GIT_EXTERNAL_DIFF=./p X=(a) bash -c 'git diff'"
+corpus_row refuse "1 env: a setting, then an array before git" \
+    "GIT_EXTERNAL_DIFF=./p X=(a) git diff"
+corpus_row refuse "1 env: a setting, then a process substitution before eval of a function" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=./p A=<(echo x) eval f"
+corpus_row refuse "1 env: a setting, then a process substitution before a function call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=./p X=<(echo) f"
+corpus_row refuse "1 env: the same, with a child shell in the function" \
+    "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=./p X=<(echo) f"
+corpus_row allow "1 env: a process substitution before a child shell with no git" \
+    "FOO=1 A=<(echo x) bash -c 'echo hi'; git log -1"
+corpus_row allow "1 env: a process substitution as a value in an earlier command" \
+    "FOO=1 A=<(echo x); bash -c 'git log -1'"
+corpus_row allow "1 env: an array in an earlier command" \
+    "X=(a b); bash -c 'git log -1'"
+corpus_row allow "1 env: a process substitution before a call of a harmless function" \
+    "f() { echo hi; }; FOO=1 A=<(echo x) f; git log -1"
+corpus_row allow "1 env: a process substitution before a command, then a function call" \
+    "f() { git log -1; }; FOO=1 A=<(echo x) true; f"
 
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \

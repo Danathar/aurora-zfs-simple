@@ -4786,40 +4786,110 @@ note_text_shell() {
     done
   fi
 }
+# A setting may be parted from the program it reaches in the same way
+# (`NAME=value A=<(echo x) bash -c 'git diff'`, `NAME=value A=(x) f`). Such a
+# command is kept in `setting_commands` and read whole further down, on top of
+# the reading of each of its parts. $@ is the command so far, joined up around
+# a `$(...)`, a `<(...)`, a `>(...)`, an array's values or a backtick pair. It is
+# kept when a setting stands before the part that `current` holds.
+setting_commands=()
+note_setting_command() {
+  local at in_env=0
+  ((${#current[@]})) || return 0
+  for at in "$@"; do
+    ((at < current[0])) || return 0
+    [[ "${words[at]##*/}" == env ]] && in_env=1
+    if ((${name_assignments[at]:-0})) ||
+      { ((in_env)) && [[ "${words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; }; then
+      setting_commands+=("$*")
+      return 0
+    fi
+  done
+}
 current=() # the words since the last separator
 joined=()  # the words of the whole command, around anything nested in it
 enclosing=()
+around=() # the same, but a subshell, a `NAME()` or a case pattern parts it
+around_enclosing=()
 in_backtick=0
 for ((idx = 0; idx <= ${#words[@]}; idx++)); do
   if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
     current+=("${idx}")
     joined+=("${idx}")
+    around+=("${idx}")
     continue
   fi
   note_text_shell "${current[@]}"
   note_text_shell "${joined[@]}"
+  note_setting_command "${around[@]}"
   current=()
+  nested=0 # 1 when the command goes on after what this separator opens
   sep=''
   ((idx < ${#words[@]})) && sep=${words[idx]}
   if [[ "${sep}" == '`' ]]; then
     if ((in_backtick)); then sep=')'; else sep='('; fi
     in_backtick=$((1 - in_backtick))
+    nested=1
+  elif [[ "${sep}" == '(' ]]; then
+    if ((${array_opens[idx]:-0})); then
+      nested=1
+    elif ((idx > 0)) && [[ "${kinds[idx - 1]}" != sep ]] &&
+      [[ "${raw_words[idx - 1]}" == '<(' || "${raw_words[idx - 1]}" == '>(' ]]; then
+      # The `<(` is no word of the joined command: written out again with no
+      # `)` behind it, it would part the command once more.
+      nested=1
+      unset 'around[-1]'
+    fi
   fi
   # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
   case "${sep}" in
   '$(' | '(')
     enclosing+=("${joined[*]-}")
     joined=()
+    [[ "${sep}" == '(' ]] && ((!nested)) && around=()
+    around_enclosing+=("${around[*]-}")
+    around=()
     ;;
   '$)' | ')')
     joined=()
+    around=()
     if ((${#enclosing[@]})); then
       read -r -a joined <<<"${enclosing[-1]}"
       unset 'enclosing[-1]'
+      read -r -a around <<<"${around_enclosing[-1]}"
+      unset 'around_enclosing[-1]'
     fi
     ;;
-  *) joined=() ;;
+  *)
+    joined=()
+    around=()
+    ;;
   esac
+done
+# Whether a command kept above, given as the indices of its words, is git or a
+# gated prefix, or calls a function that ran one, by name or through an eval.
+# The scans above read the part after the nested command with no setting on it.
+setting_reaches_checked() {
+  local at name='' in_eval=0
+  for at in "$@"; do
+    ((${gated_words[at]:-0})) && return 0
+    [[ "${kinds[at]}" == word ]] || continue
+    if [[ -z "${name}" ]]; then
+      ((${command_names[at]:-0})) || continue
+      name="${words[at]}"
+      call_runs "${name}"
+      fn_late+="${call_seen}"
+      ((call_writes)) && return 0
+    elif ((in_eval)); then
+      names_checked_function "${words[at]}" && return 0
+    fi
+    [[ "${name}" == @(eval|builtin|command) && "${words[at]}" == eval ]] && in_eval=1
+  done
+  return 1
+}
+for text in "${setting_commands[@]}"; do
+  read -r -a current <<<"${text}"
+  setting_reaches_checked "${current[@]}" && refuse "${GATED_ENV_MSG}"
 done
 # A here-document's body is read as commands by the scans above, which do not
 # see an assignment on the shell it is fed to.
@@ -4834,21 +4904,38 @@ fi
 # Whether the export was of that function is not weighed, as it is not for a
 # plain call. When some shell takes its program from text (`echo f | bash`),
 # every later word may be that text.
+#
+# The child shell may also stand before the export, in the body of a function
+# called after it (`g() { bash -c f; }; export -f f; g`), so the words of every
+# body in `fn_late` are read too. Reading them can add a function to `fn_late`,
+# so this goes on until no more words are marked.
 if ((export_idx >= 0)); then
-  in_shell=${text_shell}
-  for ((idx = export_idx + 1; idx < ${#words[@]}; idx++)); do
-    if [[ "${kinds[idx]}" == sep ]]; then
-      in_shell=${text_shell}
-    elif ((in_shell)); then
-      # A file a redirection names is not text the shell runs.
-      [[ "${kinds[idx]}" == word || "${redirects[idx]}" == *'<<<' ]] || continue
-      names_checked_function "${words[idx]}" && refuse "${EXPORT_ENV_MSG}"
-    else
-      case "${words[idx]##*/}" in
-      bash | sh | dash | ksh | zsh) in_shell=1 ;;
-      *) ;;
-      esac
-    fi
+  late_words=() # 1 at each word of the body of a function in `fn_late`
+  late_count=-1 # how many of them the last pass read
+  while :; do
+    for body in "${!fn_body_names[@]}"; do
+      [[ -n "${fn_body_names[body]}" && "${fn_late}" == *" ${fn_body_names[body]} "* ]] || continue
+      for ((idx = body + 1; idx < ${fn_body_end[body]:-${#words[@]}}; idx++)); do
+        late_words[idx]=1
+      done
+    done
+    ((${#late_words[@]} > late_count)) || break
+    late_count=${#late_words[@]}
+    in_shell=${text_shell}
+    for ((idx = 0; idx < ${#words[@]}; idx++)); do
+      if [[ "${kinds[idx]}" == sep ]] || ((idx <= export_idx && ! ${late_words[idx]:-0})); then
+        in_shell=${text_shell}
+      elif ((in_shell)); then
+        # A file a redirection names is not text the shell runs.
+        [[ "${kinds[idx]}" == word || "${redirects[idx]}" == *'<<<' ]] || continue
+        names_checked_function "${words[idx]}" && refuse "${EXPORT_ENV_MSG}"
+      else
+        case "${words[idx]##*/}" in
+        bash | sh | dash | ksh | zsh) in_shell=1 ;;
+        *) ;;
+        esac
+      fi
+    done
   done
 fi
 current=()
@@ -4890,7 +4977,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
   esac
 done
 ((${#current[@]})) && unlisted_program_refusal "${current[@]}"
-for text in "${outer_commands[@]}"; do
+for text in "${outer_commands[@]}" "${setting_commands[@]}"; do
   read -r -a current <<<"${text}"
   ((${#current[@]})) && unlisted_program_refusal "${current[@]}"
 done
