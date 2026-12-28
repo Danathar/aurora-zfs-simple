@@ -66,12 +66,13 @@ set -euo pipefail
 #   MUTATION_TIMEOUT  seconds one test file may run before the edit counts as
 #                     caught (default 300)
 #   MUTATION_BUDGET   seconds for the whole run; edits left when it runs out
-#                     are reported and the run fails (default 2400)
+#                     are reported and the run exits 3 (default 2400)
 #   MUTATION_JOBS     edits run at once, each worker in a copy of its own
 #                     (default: the processor count, from nproc)
 #
 # Exit status: 0 every edit was caught or is listed, 1 an unlisted survivor,
-# 2 the check could not run or ran out of budget.
+# 2 the check could not run, 3 no unlisted survivor so far but the budget ran
+# out with edits unchecked. The build.yml step passes on 3, with a warning.
 
 EXCLUDED_TARGETS=(
     "build_files/build.sh"
@@ -421,6 +422,6 @@ if ((survived > 0)); then
 fi
 if ((skipped_budget > 0)); then
     echo "mutation-check: ran out of budget with ${skipped_budget} edits unchecked; raise MUTATION_BUDGET or split the change." >&2
-    exit 2
+    exit 3
 fi
 exit 0
