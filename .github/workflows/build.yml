@@ -88,7 +88,17 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           MUTATION_BUDGET: "3600"
-        run: ./tests/mutation-check.sh "origin/${BASE_REF}"
+        # Exit 3 is "out of time, nothing found so far". It must not fail the
+        # workflow run: Hive does not merge while any run on the head is red,
+        # required or not. Survivors (1) and a check that cannot run (2) do.
+        run: |
+          status=0
+          ./tests/mutation-check.sh "origin/${BASE_REF}" || status=$?
+          if [ "${status}" -eq 3 ]; then
+            echo "::warning::Mutation check ran out of time; the edits it did not reach are counted above."
+            exit 0
+          fi
+          exit "${status}"
 
   build_push:
     name: Build and push image

@@ -56,6 +56,8 @@ does:
   forever. `Apply area labels` classifies a change rather than checking it.
   `Mutation check (changed lines)` is advisory while its survivor list settles:
   it reports edits to changed lines that no test notices, and is not required.
+  Running out of time leaves a warning and passes; an edit no test notices
+  still turns it red.
   `signature` checks an agent pull request's description for its signature
   line; it is advisory while it proves itself, and could be required later
   because every other pull request gets it as a skipped job, which passes.
