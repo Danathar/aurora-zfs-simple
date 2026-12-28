@@ -4802,6 +4802,38 @@ cd_stays_inside=1 session_row refuse "${SESSION_CHECKOUT}" "cd /tmp && git log -
 # a shell, where `git diff` after it is refused as it is outside one.
 session_row refuse "${SESSION_CHECKOUT}" "cd sub && sh -c 'git diff'"
 
+# Two pieces of the hook, each cut out and run on its own, where the hook's
+# other rules give the same verdict whether or not they work.
+#
+# The scan for shells that read text: it starts from its own empty state
+# whatever `current`, `joined` and `in_backtick` held before, keeps `at` to
+# itself, and reads each command alone and joined up around a nested one.
+TEXT_SHELL_BLOCK="$(sed -n '/^text_shell=0$/,/^done$/p' "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh")"
+# shellcheck disable=SC2016 # expanded by the inner bash, not here
+text_shell_reading="$(timeout 5 bash -c 'set -uo pipefail
+command_takes_text() { printf "read %s\n" "$*"; shell_at=0; }
+name_assignments=()
+words=(a \` b \) c)
+kinds=(word sep word sep word)
+current=left joined=left in_backtick=1 at=kept
+'"${TEXT_SHELL_BLOCK}"'
+printf "at=%s\n" "${at}"' 2>&1)"
+assert_eq "text-shell scan: its own state, and each command alone and joined up" \
+    $'read 0\nread 0\nread 2\nread 2\nread 4\nread 0 4\nat=kept' "${text_shell_reading}"
+
+# A function's name between backticks in eval's text is found as a call.
+EVAL_CALL_FUNCTION="$(sed -n '/^eval_calls_checked_function() {$/,/^}$/p' "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh")"
+eval_call_status=0
+# shellcheck disable=SC2016 # expanded by the inner bash, not here
+timeout 5 bash -c 'set -uo pipefail
+call_runs() { call_seen=""; call_writes=0; [[ "$1" != f ]] || call_writes=1; }
+fn_late=" "
+words=(eval "echo \`f\`")
+kinds=(word word)
+'"${EVAL_CALL_FUNCTION}"'
+eval_calls_checked_function 0' || eval_call_status=$?
+assert_eq "eval's text: a name between backticks is a call" "0" "${eval_call_status}"
+
 # 10e''. the reading of a double-quoted substitution, held to its exact text.
 # Many wrong rewrites still end in the same refusal, so the rows above cannot
 # tell them apart. The block that rewrites the string is cut out of the hook
