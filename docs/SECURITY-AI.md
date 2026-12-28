@@ -276,7 +276,9 @@ the command name alone would have looked fine:
   An export is refused as well when git runs after it behind another program
   or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
   An assignment on a call of such a function is refused too:
-  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`.
+  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`, also through `eval f`. So is
+  one in front of a child shell or another program that runs git:
+  `GIT_EXTERNAL_DIFF=prog bash -c 'git diff'`.
 - **text handed to a shell.** `echo 'git log --output=FILE' | sh`, the same
   with `printf`, and `bash <<< '...'` run the text as commands, so it is read
   as if it were typed. `printf 'git log -1\n' | sh` passes. An escape other

@@ -2524,7 +2524,39 @@ call_runs() {
   call_seen="${seen}"
 }
 
-group_command=1  # the next word stands where a command name does
+# Whether the command named at $1 is an eval (`eval f`, `builtin eval 'true;
+# f'`) whose words name a function that ran git or a gated prefix. Eval runs
+# its words in this shell, so an assignment in front of it is in the
+# environment of what the function runs, as in `NAME=value f`. Any word of the
+# text counts as a call, which only over-refuses. The names go to `fn_late`
+# too, for a body that hands git to another program.
+eval_calls_checked_function() {
+  local at="$1" in_eval=0 name named
+  case "${words[at]}" in
+  eval | builtin | command) ;;
+  *) return 1 ;;
+  esac
+  for ((; at < ${#words[@]}; at++)); do
+    [[ "${kinds[at]}" == sep ]] && break
+    [[ "${kinds[at]}" == word ]] || continue
+    if ((in_eval)); then
+      read -ra named <<<"${words[at]//[^A-Za-z0-9_.:-]/ }"
+      for name in "${named[@]}"; do
+        call_runs "${name}"
+        fn_late+="${call_seen}"
+        ((call_writes)) && return 0
+      done
+    fi
+    [[ "${words[at]}" == eval ]] && in_eval=1
+  done
+  return 1
+}
+
+# 1 where the next word stands where a command name does. 2 straight after a
+# group ended, where bash takes only a reserved word that ends or continues the
+# group around it: `f() { (git diff HEAD) }` and `{ { git diff HEAD; } }` need
+# no `;` before the last `}` (#626).
+group_command=1
 group_function=0 # `function` was just read: the next word is the definition's name
 group_time=0     # the word just read is `time`, or its `-p`
 for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
@@ -2551,6 +2583,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     top_state="${case_states[top]}"
   fi
   raw="${raw_words[idx]}"
+  if ((group_command == 2)) && [[ "${kinds[idx]}" == word ]]; then
+    case "${raw}" in
+    '}' | 'fi' | 'done' | 'esac' | then | else | elif | do) group_command=1 ;;
+    *) group_command=0 ;;
+    esac
+  fi
   if [[ "${kinds[idx]}" == target ]]; then
     # A redirection before a group's first word leaves it where a command
     # name stands (`>out { ...; }`, `time -p >out { ...; }`).
@@ -2583,19 +2621,21 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         # `$)`. It ends that subshell, and a redirection after it is the
         # subshell's: keep what it was in `closed_*` as a `)` would.
         pop_group '('
+        group_command=2
       else
         pop_group '$'
         closed_kind=''
+        group_command=0
       fi
-      group_command=0
       ;;
     ')')
       if [[ "${top_kind}" == '(' || "${top_kind}" == '$' ]]; then
         top_start="${group_starts[top]}"
         pop_group "${top_kind}"
-        group_command=0
+        group_command=2
         if [[ "${closed_kind}" == '$' ]]; then
           closed_kind=''
+          group_command=0
         elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
           # The `))` that ends a `for ((...))` header: the body, a `do` or a
           # `{` (optionally after a `;`), follows where a command name stands.
@@ -2636,9 +2676,9 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       if ! ((idx > 0)) || [[ "${kinds[idx - 1]}" != sep ]] ||
         { [[ "${words[idx - 1]}" != '|' ]] && [[ "${words[idx - 1]}" != '(' ]]; }; then
         pop_group case
+        group_command=2
       fi
     fi
-    group_command=0
   elif ((group_function)); then
     group_function=0
     group_command=1
@@ -2659,7 +2699,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         # has seen the same commands, and its redirections are the body's.
         pop_group for
       fi
-      group_command=0
+      group_command=2
       ;;
     if | while | until) push_group "${raw}" "${idx}" ;;
     for | select | case)
@@ -2668,15 +2708,15 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       ;;
     'fi')
       pop_group if
-      group_command=0
+      group_command=2
       ;;
     'done')
       pop_group 'for select while until'
-      group_command=0
+      group_command=2
       ;;
     'esac')
       pop_group case
-      group_command=0
+      group_command=2
       ;;
     function) group_function=1 ;;
     '!' | then | else | elif | do) ;;
@@ -2738,6 +2778,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
           fi
         done
       fi
+      # `NAME=value eval f` is that call too.
+      ((call_assigned)) && eval_calls_checked_function "${idx}" && refuse "${GATED_ENV_MSG}"
       ;;
     esac
   fi
@@ -4367,6 +4409,8 @@ unlisted_program_refusal() {
     [[ -n "${fn_body_names[body]}" && "${fn_late}" == *" ${fn_body_names[body]} "* ]] || continue
     ((first > body && first < ${fn_body_end[body]:-${#words[@]}})) && late=1
   done
+  # And one written before a shell that reads this command from a here-document.
+  [[ -n "${text_env}" ]] && ((${body_flags[first]})) && late=1
   ((late || (export_idx >= 0 && first > export_idx))) && moved="export exported; ${moved}"
   for feeder in "${feeders[@]}"; do
     texts=()
@@ -4380,7 +4424,7 @@ unlisted_program_refusal() {
     ((text_unread)) && refuse "${TEXT_ESCAPE_MSG}"
     for text in "${printed_texts[@]}"; do
       if mentions_gated_command "${text}"; then
-        refuse_if_refused_alone "a shell reading the text of ${words[feeder]}" "${moved}${text}"
+        refuse_if_refused_alone "a shell reading the text of ${words[feeder]}" "${text_env}${moved}${text}"
       fi
     done
   done
@@ -4392,7 +4436,7 @@ unlisted_program_refusal() {
       [[ "${redirects[idx]}" == *'<<<' ]] || continue
       unquote_word "${raw_words[idx]}"
       if mentions_gated_command "${unquoted}"; then
-        refuse_if_refused_alone "${program}" "${moved}${unquoted}"
+        refuse_if_refused_alone "${program}" "${text_env}${moved}${unquoted}"
       fi
     done
   fi
@@ -4575,6 +4619,10 @@ unlisted_program_refusal() {
   fi
   for ((pos = 0; pos < ${#indices[@]}; pos++)); do
     idx=${indices[pos]}
+    # An assignment in front of the program (`NAME=value bash -c 'git diff'`,
+    # `env NAME=value sh -c '...'`) reaches what the words after it run, as an
+    # earlier export does (#626).
+    ((${name_assignments[idx]:-0})) && moved="export exported; ${moved}"
     if ((idx <= first)) || [[ "${kinds[idx]}" != word ]]; then
       continue
     fi
@@ -4643,16 +4691,33 @@ unlisted_program_refusal() {
 # pipe leads to it is not traced (`echo '...' | cat | sh`, `{ echo '...'; } |
 # sh`, `bash <(echo '...')`): text that would pass as a command passes anyway.
 # Text from a file, or from a program other than echo and printf, is not read.
+#
+# An assignment in front of such a shell (`echo '...' | NAME=value sh`) is in
+# the environment of what the text runs, so the text is read as after an
+# export: `text_env` goes in front of it.
 text_shell=0
+text_env=''
 current=()
 for ((idx = 0; idx <= ${#words[@]}; idx++)); do
   if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
     current+=("${idx}")
     continue
   fi
-  ((${#current[@]})) && shell_takes_text "${current[@]}" && text_shell=1
+  if ((${#current[@]})) && shell_takes_text "${current[@]}"; then
+    text_shell=1
+    for text in "${current[@]}"; do
+      ((${name_assignments[text]:-0})) && text_env='export exported; '
+    done
+  fi
   current=()
 done
+# A here-document's body is read as commands by the scans above, which do not
+# see an assignment on the shell it is fed to.
+if [[ -n "${text_env}" ]]; then
+  for idx in "${!gated_words[@]}"; do
+    ((${body_flags[idx]})) && refuse "${GATED_ENV_MSG}"
+  done
+fi
 current=()
 outer_commands=()
 in_backtick=0

@@ -3109,6 +3109,85 @@ corpus_row allow "1 env: a child shell between a body and its call" \
 corpus_row allow "1 env: an assignment-shaped argument before a function call" \
     "echo FOO=1; f() { git log -1; }; f"
 
+# An assignment in front of a child shell, or of an eval that calls a function,
+# reaches the git they run (#626).
+corpus_row refuse "1 env: an assignment before bash -c" \
+    "GIT_EXTERNAL_DIFF=/tmp/prog bash -c 'git diff'"
+corpus_row refuse "1 env: an assignment before sh -c" \
+    "GIT_EXTERNAL_DIFF=/tmp/prog sh -c 'git diff'"
+corpus_row refuse "1 env: env with an assignment before bash -c" \
+    "env GIT_EXTERNAL_DIFF=/tmp/prog bash -c 'git diff'"
+corpus_row refuse "1 env: an assignment after an env option, before bash -c" \
+    "env -u FOO GIT_EXTERNAL_DIFF=/tmp/prog bash -c 'git diff'"
+corpus_row refuse "1 env: an assignment before another program" \
+    "GIT_EXTERNAL_DIFF=/tmp/prog setarch x86_64 git diff"
+corpus_row refuse "1 env: an assignment before a shell that reads echo" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=/tmp/prog sh"
+corpus_row refuse "1 env: an assignment before a shell with a here-string" \
+    "GIT_EXTERNAL_DIFF=/tmp/prog bash <<< 'git diff'"
+corpus_row refuse "1 env: an assignment before a shell with a here-document" \
+    $'GIT_EXTERNAL_DIFF=/tmp/prog bash <<\'EOF\'\ngit diff\nEOF'
+corpus_row refuse "1 env: the same, with another program in the body" \
+    $'GIT_EXTERNAL_DIFF=/tmp/prog bash <<\'EOF\'\nsetarch x86_64 git diff\nEOF'
+corpus_row refuse "1 env: an assignment before eval of a function" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog eval f"
+corpus_row refuse "1 env: an assignment before eval, the function called second" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog eval 'true; f'"
+corpus_row refuse "1 env: an assignment before builtin eval of a function" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog builtin eval f"
+corpus_row refuse "1 env: an assignment before eval of a child-shell function" \
+    "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog eval f"
+corpus_row allow "1 env: an assignment before a child shell with no git" \
+    "FOO=1 bash -c 'echo hi'; git log -1"
+corpus_row allow "1 env: a shell variable, then a child shell" \
+    "FOO=1; bash -c 'git log -1'"
+corpus_row allow "1 env: an assignment-shaped argument of a child shell" \
+    "bash -c 'git log -1' FOO=1"
+corpus_row allow "1 env: an assignment before the echo, not the shell" \
+    "FOO=1 echo 'git log -1' | sh"
+corpus_row allow "1 env: an assignment before a shell with a harmless body" \
+    $'FOO=1 bash <<\'EOF\'\necho hi\nEOF\ngit log -1'
+corpus_row allow "1 env: a here-document body with no assignment before its shell" \
+    $'bash <<\'EOF\'\nsetarch x86_64 git log -1\nEOF'
+corpus_row allow "1 env: an assignment before eval of a harmless function" \
+    "f() { echo hi; }; FOO=1 eval f; git log -1"
+corpus_row allow "1 env: an assignment before eval, the call in a later command" \
+    "f() { git log -1; }; FOO=1 eval 'echo hi'; f"
+corpus_row allow "1 env: a file named like the function, on eval" \
+    "f() { git log -1; }; FOO=1 eval 'echo hi' >f"
+corpus_row allow "1 env: eval as an argument" \
+    "f() { git log -1; }; FOO=1 echo eval f"
+
+# Bash takes a closing word straight after a group ends, with no `;` between
+# them, so a function's body or a group can end there (#626).
+corpus_row refuse "2 redirection: a body ending in ) }" \
+    "f() { (git diff HEAD) }; f >.env"
+corpus_row refuse "1 env: export after a body ending in ) }" \
+    "f() { (git diff) }; export GIT_EXTERNAL_DIFF=/tmp/prog; f"
+corpus_row refuse "2 redirection: a body ending in } }" \
+    "f() { { git diff HEAD; } }; f >.env"
+corpus_row refuse "2 redirection: a body ending in fi }" \
+    "f() { if (true) then (git diff HEAD) fi }; f >.env"
+corpus_row refuse "2 redirection: a body ending in done }" \
+    "f() { while (true) do (git diff HEAD) done }; f >.env"
+corpus_row refuse "2 redirection: a body ending in esac }" \
+    "f() { case x in x) (git diff HEAD) esac }; f >.env"
+corpus_row refuse "2 redirection: a body ending in ;; esac }" \
+    "f() { case x in x) git diff HEAD;; esac }; f >.env"
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
+corpus_row refuse "2 redirection: a body ending in ) } inside a substitution" \
+    'echo $(function f { (git diff HEAD) }; f >.env)'
+# After a substitution a `}` is an argument, and the group is still open.
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
+corpus_row refuse "2 redirection: a } after a command substitution" \
+    '{ echo $(:) }; git diff HEAD; } >.env'
+corpus_row refuse "2 redirection: a } after a process substitution" \
+    "{ echo <(:) }; git diff HEAD; } >.env"
+corpus_row allow "2 redirection: a body ending in ) } with no git" \
+    "f() { (echo hi) }; git diff HEAD; f >out"
+corpus_row allow "2 redirection: a body ending in ) }, called plainly" \
+    "f() { (git diff HEAD) }; f"
+
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \
     "echo 'git log -1'; echo ' --output=out' | sh"
