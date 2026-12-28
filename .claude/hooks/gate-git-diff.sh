@@ -2623,6 +2623,16 @@ for ((idx = 0; ; idx++)); do
     '}' | 'fi' | 'done' | 'esac' | then | else | elif | do) group_command=$((! plain_reading)) ;;
     *) group_command=0 ;;
     esac
+    # A `}` taken as an argument here may be a function's real end (`(git
+    # diff HEAD) }`), when the first reading closed it early at a plain-text
+    # `}`. Close nothing, but record what each open body has already run.
+    if ((plain_reading)) && [[ "${raw}" == '}' ]]; then
+      for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+        [[ -n "${fn_body_names[group_starts[g]]}" ]] || continue
+        ((group_writes[g])) && fn_writes+="${fn_body_names[group_starts[g]]} "
+        ((group_reads[g])) && fn_reads+="${fn_body_names[group_starts[g]]} "
+      done
+    fi
   fi
   if ((! plain_reading)) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
     group_command=2

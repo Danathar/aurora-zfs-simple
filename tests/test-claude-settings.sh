@@ -3229,6 +3229,12 @@ corpus_row refuse "2 redirection: a body ending in ;; esac }" \
 # shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 corpus_row refuse "2 redirection: a body ending in ) } inside a substitution" \
     'echo $(function f { (git diff HEAD) }; f >.env)'
+corpus_row refuse "2 redirection: a body ending in ) } after a plain-text ]] }" \
+    'f() { echo ]] }; (git diff HEAD) }; f >.env'
+corpus_row refuse "2 redirection: a setting on a body ending in ) } after a plain-text ]] }" \
+    'f() { echo ]] }; (git diff) }; GIT_EXTERNAL_DIFF=./p f'
+corpus_row refuse "2 redirection: a body ending in ) } after a pattern holding )}" \
+    'f() { [[ a =~ (x)} ]]; (git diff HEAD) }; f >.env'
 # `]]` ends a `[[ ... ]]`, and bash takes a closing word after it too.
 corpus_row refuse "2 redirection: a body ending in ]] }" \
     "f() { git diff HEAD; [[ a ]] }; f >.env"
