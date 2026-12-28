@@ -3271,6 +3271,8 @@ corpus_row refuse "2 redirection: git after ]] done then" \
     'if while [[ a ]] do [[ b ]] done then git diff HEAD; fi >out'
 corpus_row refuse "2 redirection: git after ]] esac then" \
     'if case x in x) [[ a ]] esac then git diff HEAD; fi >out'
+corpus_row refuse "2 redirection: git after ;; esac then" \
+    'if case x in x) :;; esac then git diff HEAD; fi >out'
 corpus_row refuse "2 redirection: a body ending in an empty case" \
     'f() { git diff HEAD; case x in esac }; f >.env'
 corpus_row allow "2 redirection: git after ]] else with no redirection" \
@@ -3281,7 +3283,7 @@ corpus_row allow "2 redirection: a function called before its body is read" \
     'f >out; f() { git diff HEAD; }'
 # shellcheck disable=SC2016 # the command is test text, not to be expanded
 corpus_row allow "2 redirection: a } argument after a substitution, then a write" \
-    '{ git log -1; echo $( { :; } ) } >out; }'
+    '{ shellcheck a.sh; echo $(:;) } >out; }'
 corpus_row allow "2 redirection: a } argument after a process substitution, then a write" \
     '{ git log -1; echo <(:) } >out; }'
 

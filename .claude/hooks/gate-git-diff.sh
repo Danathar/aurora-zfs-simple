@@ -1311,7 +1311,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     after_time=1 # `time -p CMD`: the option is time's, not the name
     continue
     ;;
-  '{' | '}' | '!' | if | then | else | elif | fi | do | done | while | until)
+  '{' | '}' | '!' | if | then | else | elif | fi | do | done | 'esac' | while | until)
     continue # a keyword; the name is still to come
     ;;
   coproc)
