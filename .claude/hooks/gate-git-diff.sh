@@ -2539,7 +2539,7 @@ call_runs() {
 # text counts as a call, which only over-refuses. The names go to `fn_late`
 # too, for a body that hands git to another program.
 eval_calls_checked_function() {
-  local at="$1" in_eval=0 name named
+  local at="$1" in_eval=0 name named whole
   case "${words[at]}" in
   eval | builtin | command) ;;
   *) return 1 ;;
@@ -2548,7 +2548,12 @@ eval_calls_checked_function() {
     [[ "${kinds[at]}" == sep ]] && break
     [[ "${kinds[at]}" == word ]] || continue
     if ((in_eval)); then
+      # Split twice: on everything but the plain name characters, which finds
+      # the name in `'f'`, and only on blanks and metacharacters, which keeps
+      # a name such as `f+g` or `f@g` whole.
       read -ra named <<<"${words[at]//[^A-Za-z0-9_.:-]/ }"
+      read -ra whole <<<"${words[at]//[$' \t\n;&|<>()']/ }"
+      named+=("${whole[@]}")
       for name in "${named[@]}"; do
         call_runs "${name}"
         fn_late+="${call_seen}"
@@ -4729,21 +4734,64 @@ unlisted_program_refusal() {
 # An assignment in front of such a shell (`echo '...' | NAME=value sh`) is in
 # the environment of what the text runs, so the text is read as after an
 # export: `text_env` goes in front of it.
+#
+# The assignment may stand apart from the shell: an unquoted substitution in
+# its value (`NAME=$(echo prog) sh`) is split off by separators. So each
+# command is also read joined up, as it stands around a `$(...)`, a `(...)` or
+# a backtick pair. An assignment behind a program this gate does not list
+# (`setarch x86_64 env NAME=value sh`) is not recorded in `name_assignments`,
+# so any word before the shell that is shaped like one counts.
 text_shell=0
 text_env=''
-current=()
+note_text_shell() {
+  local at
+  (($#)) && shell_takes_text "$@" || return 0
+  text_shell=1
+  for at in "$@"; do
+    case "${words[at]##*/}" in
+    bash | sh | dash | ksh | zsh | source | .) break ;;
+    *) ;;
+    esac
+    if ((${name_assignments[at]:-0})) ||
+      [[ "${words[at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+      text_env='export exported; '
+    fi
+  done
+}
+current=() # the words since the last separator
+joined=()  # the words of the whole command, around anything nested in it
+enclosing=()
+in_backtick=0
 for ((idx = 0; idx <= ${#words[@]}; idx++)); do
   if ((idx < ${#words[@]})) && [[ "${kinds[idx]}" != sep ]]; then
     current+=("${idx}")
+    joined+=("${idx}")
     continue
   fi
-  if ((${#current[@]})) && shell_takes_text "${current[@]}"; then
-    text_shell=1
-    for text in "${current[@]}"; do
-      ((${name_assignments[text]:-0})) && text_env='export exported; '
-    done
-  fi
+  note_text_shell "${current[@]}"
+  note_text_shell "${joined[@]}"
   current=()
+  sep=''
+  ((idx < ${#words[@]})) && sep=${words[idx]}
+  if [[ "${sep}" == '`' ]]; then
+    if ((in_backtick)); then sep=')'; else sep='('; fi
+    in_backtick=$((1 - in_backtick))
+  fi
+  # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
+  case "${sep}" in
+  '$(' | '(')
+    enclosing+=("${joined[*]-}")
+    joined=()
+    ;;
+  '$)' | ')')
+    joined=()
+    if ((${#enclosing[@]})); then
+      read -r -a joined <<<"${enclosing[-1]}"
+      unset 'enclosing[-1]'
+    fi
+    ;;
+  *) joined=() ;;
+  esac
 done
 # A here-document's body is read as commands by the scans above, which do not
 # see an assignment on the shell it is fed to.

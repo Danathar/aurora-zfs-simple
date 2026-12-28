@@ -3137,6 +3137,26 @@ corpus_row refuse "1 env: an assignment before builtin eval of a function" \
     "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog builtin eval f"
 corpus_row refuse "1 env: an assignment before eval of a child-shell function" \
     "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog eval f"
+corpus_row refuse "1 env: an assignment before eval of a function named with a +" \
+    "f+g() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog eval f+g"
+corpus_row refuse "1 env: an assignment before eval of a function named with an @" \
+    "f@g() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog eval 'true;f@g'"
+corpus_row refuse "1 env: a substituted value before a shell with a here-string" \
+    "GIT_EXTERNAL_DIFF=\$(echo /tmp/prog) bash <<< 'git diff'"
+corpus_row refuse "1 env: a substituted value before a shell that reads echo" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=\$(echo /tmp/prog) sh"
+corpus_row refuse "1 env: a substituted value before a shell with a here-document" \
+    $'GIT_EXTERNAL_DIFF=$(echo /tmp/prog) bash <<\'EOF\'\ngit diff\nEOF'
+corpus_row refuse "1 env: a subshell inside the value before a shell" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=\$( (echo /tmp/prog) ) sh"
+corpus_row refuse "1 env: a process substitution as the value before a shell" \
+    "echo 'git diff' | GIT_EXTERNAL_DIFF=<(echo x) sh"
+corpus_row refuse "1 env: env behind another program, before a shell that reads echo" \
+    "echo 'git diff' | setarch x86_64 env GIT_EXTERNAL_DIFF=/tmp/prog bash"
+corpus_row allow "1 env: a substituted value in an earlier command" \
+    "X=\$(echo p); echo 'git log -1' | sh"
+corpus_row allow "1 env: an assignment inside a substitution, then a shell" \
+    "x=\$(FOO=1 true); echo 'git log -1' | sh"
 corpus_row allow "1 env: an assignment before a child shell with no git" \
     "FOO=1 bash -c 'echo hi'; git log -1"
 corpus_row allow "1 env: a shell variable, then a child shell" \
