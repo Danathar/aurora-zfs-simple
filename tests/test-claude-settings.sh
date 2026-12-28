@@ -3229,6 +3229,13 @@ corpus_row refuse "2 redirection: a body ending in ;; esac }" \
 # shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
 corpus_row refuse "2 redirection: a body ending in ) } inside a substitution" \
     'echo $(function f { (git diff HEAD) }; f >.env)'
+# The body here ends at its `fi`, not at a `}`, so only the reading that takes
+# the `fi` straight after the `)` as a closing word sees the body end.
+corpus_row refuse "2 redirection: a body that is an if ending in ) fi" \
+    'f() if true; then (git diff HEAD) fi; f >.env'
+# shellcheck disable=SC2016 # the substitution is a spelling handed to the hook, not run here
+corpus_row refuse "2 redirection: a body that is an if ending in ) fi, inside a substitution" \
+    'echo $(function f if true; then (git diff HEAD) fi; f >.env)'
 corpus_row refuse "2 redirection: a body ending in ) } after a plain-text ]] }" \
     'f() { echo ]] }; (git diff HEAD) }; f >.env'
 corpus_row refuse "2 redirection: a setting on a body ending in ) } after a plain-text ]] }" \
@@ -3257,6 +3264,8 @@ corpus_row refuse "2 redirection: a body ending in ]] }" \
     "f() { git diff HEAD; [[ a ]] }; f >.env"
 corpus_row refuse "2 redirection: a body ending in ]] }, with a group in the test" \
     "f() { git diff HEAD; [[ ( a ) && b ]] }; f >.env"
+corpus_row refuse "2 redirection: a group ending in ]] }, with no function" \
+    "{ git diff HEAD; [[ a ]] } >.env"
 corpus_row refuse "2 redirection: a } after ]] as an argument" \
     "{ echo ]] }; git diff HEAD; } >.env"
 corpus_row refuse "2 redirection: [[ read twice before one ]]" \
@@ -3474,6 +3483,8 @@ corpus_row allow "1 env: a process substitution before a call of a harmless func
     "f() { echo hi; }; FOO=1 A=<(echo x) f; git log -1"
 corpus_row allow "1 env: a process substitution before a command, then a function call" \
     "f() { git log -1; }; FOO=1 A=<(echo x) true; f"
+corpus_row allow "1 env: an assignment-shaped argument, then a process substitution" \
+    "f() { git log -1; }; f FOO=1 <(echo x) HEAD"
 
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \

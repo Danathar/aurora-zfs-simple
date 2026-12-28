@@ -187,3 +187,32 @@
 # The same for the status unlisted_program_refusal returns once the text of an
 # echo or printf is read: no caller reads it.
 .claude/hooks/gate-git-diff.sh	return 0	((names == 1 && ${#feeders[@]})) && return 0
+#
+# The settings parted from their program (#626). setting_commands is only ever
+# appended to and read as "${setting_commands[@]}", which is no word at all for
+# an unset array, under `set -u` too. So without the empty declaration the
+# first append creates the array and no value any line reads changes. (As for
+# the arrays above, a variable of that name exported into the hook's
+# environment could; no command string can set one.)
+.claude/hooks/gate-git-diff.sh	delete	setting_commands=()
+#
+# note_setting_command's only caller is a statement of its own and the hook
+# runs without `set -e`, so the status it returns reaches nothing.
+.claude/hooks/gate-git-diff.sh	return 0	((${#current[@]})) || return 0
+.claude/hooks/gate-git-diff.sh	return 0	((at < current[0])) || return 0
+#
+# The first of those lines only returns early. `current` is always set before
+# the call, and an element missing from a set array reads as 0 in arithmetic.
+# So with `current` empty, no index is below `current[0]` and the loop returns
+# at its first index, or has none to read, before it keeps anything.
+.claude/hooks/gate-git-diff.sh	delete	((${#current[@]})) || return 0
+#
+# The arrays the same loop starts empty. `joined` and `around` are appended to,
+# assigned, or read as "${name[@]}" or "${name[*]-}", which give nothing for an
+# unset array; `around[-1]` is unset only just after a word was appended.
+# around_enclosing is read only at index -1, while `enclosing`, which is pushed
+# and popped beside it, holds an element. No other global of the hook has these
+# names.
+.claude/hooks/gate-git-diff.sh	delete	joined=()  # the words of the whole command, around anything nested in it
+.claude/hooks/gate-git-diff.sh	delete	around=() # the same, but a subshell, a `NAME()` or a case pattern parts it
+.claude/hooks/gate-git-diff.sh	delete	around_enclosing=()
