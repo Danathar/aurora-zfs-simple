@@ -2559,6 +2559,7 @@ eval_calls_checked_function() {
 group_command=1
 group_function=0 # `function` was just read: the next word is the definition's name
 group_time=0     # the word just read is `time`, or its `-p`
+cond_depth=0     # `[[` read where a command name stands, with no `]]` yet
 for_brace_pending=0 # a `for ((...))` header just ended: a `{` here is its body
 for ((idx = 0; idx < ${#words[@]}; idx++)); do
   after_group_time=${group_time}
@@ -2588,6 +2589,13 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     '}' | 'fi' | 'done' | 'esac' | then | else | elif | do) group_command=1 ;;
     *) group_command=0 ;;
     esac
+  fi
+  # `]]` ends a `[[ ... ]]`, after which bash takes a closing word as it does
+  # after a group: `f() { git diff HEAD; [[ a ]] }` is closed.
+  if ((cond_depth)) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
+    cond_depth=$((cond_depth - 1))
+    group_command=2
+    continue
   fi
   if [[ "${kinds[idx]}" == target ]]; then
     # A redirection before a group's first word leaves it where a command
@@ -2719,6 +2727,10 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       group_command=2
       ;;
     function) group_function=1 ;;
+    '[[')
+      cond_depth=$((cond_depth + 1))
+      group_command=0
+      ;;
     '!' | then | else | elif | do) ;;
     time) group_time=1 ;;
     coproc)
@@ -4410,7 +4422,7 @@ unlisted_program_refusal() {
     ((first > body && first < ${fn_body_end[body]:-${#words[@]}})) && late=1
   done
   # And one written before a shell that reads this command from a here-document.
-  [[ -n "${text_env}" ]] && ((${body_flags[first]})) && late=1
+  [[ -n "${text_env}" ]] && ((body_flags[first])) && late=1
   ((late || (export_idx >= 0 && first > export_idx))) && moved="export exported; ${moved}"
   for feeder in "${feeders[@]}"; do
     texts=()
@@ -4715,7 +4727,7 @@ done
 # see an assignment on the shell it is fed to.
 if [[ -n "${text_env}" ]]; then
   for idx in "${!gated_words[@]}"; do
-    ((${body_flags[idx]})) && refuse "${GATED_ENV_MSG}"
+    ((body_flags[idx])) && refuse "${GATED_ENV_MSG}"
   done
 fi
 current=()
