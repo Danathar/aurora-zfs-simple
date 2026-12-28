@@ -276,10 +276,17 @@ the command name alone would have looked fine:
   An export is refused as well when git runs after it behind another program
   or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
   An assignment on a call of such a function is refused too:
-  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`.
+  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`, also through `eval f`. So is
+  one in front of a child shell or another program that runs git:
+  `GIT_EXTERNAL_DIFF=prog bash -c 'git diff'`, also when a value such as
+  `A=<(...)` or `A=(...)` stands between the two. After an export, a child shell
+  whose text names a function that runs git is refused as a call of it:
+  `f() { git diff; }; export -f f; bash -c f`, also when the child shell stands
+  in a function written before the export and called after it.
 - **text handed to a shell.** `echo 'git log --output=FILE' | sh`, the same
   with `printf`, and `bash <<< '...'` run the text as commands, so it is read
-  as if it were typed. `printf 'git log -1\n' | sh` passes. An escape other
+  as if it were typed. A here-string on a group or function call around the
+  shell (`{ bash; } <<< '...'`) is read too. `printf 'git log -1\n' | sh` passes. An escape other
   than `\n`, `\t` and `\\` that makes a character or ends the output, or a
   `printf` conversion other than `%s`, `%b` and `%%`, is refused there, since
   what the shell reads cannot be worked out. Text a shell reads
