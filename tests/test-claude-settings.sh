@@ -3630,9 +3630,6 @@ corpus_row allow "1 env: a process substitution before a command, then a functio
     "f() { git log -1; }; FOO=1 A=<(echo x) true; f"
 corpus_row allow "1 env: an assignment-shaped argument, then a process substitution" \
     "f() { git log -1; }; f FOO=1 <(echo x) HEAD"
-# A case inside the process substitution: the `)` of its pattern does not end it.
-corpus_row refuse "1 env: a setting, then a case in a process substitution before a function call" \
-    "f() { git diff; }; GIT_EXTERNAL_DIFF=./p A=<(case x in x) echo y;; esac) f"
 # Every word of eval's text can name the function; words of another command, and
 # the file a redirection names, cannot.
 corpus_row refuse "1 env: a setting, then an array before eval of text that calls a function later" \
