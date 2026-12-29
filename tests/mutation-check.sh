@@ -44,6 +44,25 @@ set -euo pipefail
 # test that cannot share the machine with itself (a fixed scratch path, or a
 # time limit it only meets alone) before it turns every edit into a catch.
 #
+# The gate hook's tests call it thousands of times, and running all of them for
+# every edit ran out of time on each change to it (issue #642). So for that one
+# script (REPLAY_TARGET) the tests run once more on an unedited copy that writes
+# down each call: its input, directory, environment and exit status. An edit
+# first replays only the calls that execute the edited line, those of rows the
+# change added first, and is caught when one ends with another exit status. The
+# full test files still run for every edit no replay catches, because some tests
+# read the hook's messages or run pieces cut out of it.
+#
+# A replay must not catch what the tests would miss, so a call is used only if:
+#   - the tests check its exit status. Every call in those test files does;
+#     tests/test-mutation-check.sh fails when a new one does not.
+#   - nothing in it names the tests' scratch directory, which is gone by then.
+#   - the unedited hook, replayed, ends as it did in the tests, and does so well
+#     inside the hook's own 10-second limit, which a busy machine could cross.
+# A changed status counts only when the unedited hook, replayed again right
+# after, still ends as recorded and the edited one still does not. When nothing
+# can be recorded, every edit runs the full test files.
+#
 # A workflow file is a target too when TESTS_FOR has a row for it: its tests
 # pull a step's `run:` body out of the workflow and execute it, so logic there
 # is code like any script's. Only changed lines inside a `run:` block are
@@ -89,6 +108,10 @@ declare -A TESTS_FOR=(
     [".github/workflows/agent-audit.yml"]="tests/test-agent-audit.sh"
     [".github/workflows/agent-signature.yml"]="tests/test-agent-signature.sh"
 )
+
+# The script whose recorded calls are replayed before its test files run. Only a
+# script whose tests check the exit status of every call may be named here.
+REPLAY_TARGET=".claude/hooks/gate-git-diff.sh"
 
 # from<TAB>to: the first occurrence of `from` on the line becomes `to`. Each
 # pair is one edit; a line with several operators gets one edit per pair.
@@ -153,7 +176,12 @@ WORK_DIR="$(mktemp -d)" || die "mktemp failed"
 trap 'rm -rf -- "${WORK_DIR}"' EXIT
 CLAIMS="${WORK_DIR}/claims"
 VERDICTS="${WORK_DIR}/verdicts"
-mkdir -- "${CLAIMS}" "${VERDICTS}" || die "cannot make the work directories"
+REPLAY_COPY="${WORK_DIR}/replay-copy"
+REPLAY_CALLS="${WORK_DIR}/calls"
+REPLAY_SCRATCH="${WORK_DIR}/scratch"
+REPLAY_LINES="${WORK_DIR}/replay-lines"
+REPLAY_INDEX="${WORK_DIR}/replay-index"
+mkdir -- "${CLAIMS}" "${VERDICTS}" "${REPLAY_CALLS}" "${REPLAY_SCRATCH}" || die "cannot make the work directories"
 
 trim() {
     local text="$1"
@@ -310,6 +338,168 @@ for target in "${targets[@]}"; do
 done
 edit_count=${#edit_target[@]}
 
+# replay_sites <line>: the line, then each line above it for as long as that one
+# leaves its command unfinished: bash reports a command under its first line.
+UNFINISHED_RE='(\\|&&|\|)$'
+replay_sites() {
+    local n="$1"
+    printf '%s\n' "${n}"
+    while ((n > 1)) && [[ "${replay_text[n - 2]}" =~ ${UNFINISHED_RE} ]]; do
+        n=$((n - 1))
+        printf '%s\n' "${n}"
+    done
+}
+
+# replay <hook> <call> [bash startup file]: run one recorded call against that
+# copy of the hook, and end with the hook's exit status.
+replay() { timeout "${TIMEOUT}" env -i "${BASH}" "${WORK_DIR}/replayer" "$@"; }
+
+# write_replay_scripts: the three small scripts recording and replaying use.
+write_replay_scripts() {
+    # Sourced by the recording copy of the hook, in place of its second line. The
+    # hook runs as a child on the saved input; the readings it starts of its own
+    # see MUTATION_RECORDED and are not calls the tests make.
+    {
+        printf 'mutation_calls=%q\nmutation_hook=%q\n' "${REPLAY_CALLS}" "${REPLAY_COPY}/${REPLAY_TARGET}"
+        cat <<'RECORDER'
+if [[ -z "${MUTATION_RECORDED-}" && $# -eq 0 && "${BASH_SOURCE[1]}" -ef "${mutation_hook}" ]] &&
+    command -v cat >/dev/null 2>&1; then
+    mutation_call="${mutation_calls}/${EPOCHREALTIME/[.,]/}-$$"
+    export -p >"${mutation_call}.env"
+    printf 'cd -- %q || exit 125\n' "${PWD}" >>"${mutation_call}.env"
+    cat >"${mutation_call}.stdin"
+    mutation_status=0
+    MUTATION_RECORDED=1 "${BASH}" "${BASH_SOURCE[1]}" <"${mutation_call}.stdin" || mutation_status=$?
+    printf '%s\n' "${mutation_status}" >"${mutation_call}.status"
+    exit "${mutation_status}"
+fi
+unset mutation_calls mutation_hook
+RECORDER
+    } >"${WORK_DIR}/recorder" || return 1
+    cat >"${WORK_DIR}/replayer" <<'REPLAYER' || return 1
+. "$2.env"
+[[ -z "${3-}" ]] || export BASH_ENV="$3"
+exec "${BASH}" "$1" <"$2.stdin"
+REPLAYER
+    # Every bash the hook starts writes the line numbers it executes to fd 9.
+    cat >"${WORK_DIR}/tracer" <<'TRACER' || return 1
+BASH_XTRACEFD=9
+PS4='+@$LINENO@ '
+set -x
+TRACER
+}
+
+# trace_calls <first>: every JOBS-th recorded call from there on, replayed on
+# the unedited hook. One that may be used gets a .keep file, and a .lines file
+# with those of REPLAY_LINES it executes.
+trace_calls() {
+    local i call started
+    for ((i = $1; i < ${#recorded[@]}; i += JOBS)); do
+        (($(now) < deadline)) || return 0
+        call="${recorded[i]}"
+        if { grep -avE '^declare -x (TMPDIR|OLDPWD)=' "${call}.env" && cat -- "${call}.stdin"; } |
+            grep -aF -- "${WORK_DIR##*/}/scratch" >/dev/null; then
+            continue
+        fi
+        started=${SECONDS}
+        {
+            unedited=0
+            replay "${REPLAY_COPY}/${REPLAY_TARGET}" "${call}" "${WORK_DIR}/tracer" \
+                9>&1 >/dev/null 2>&1 || unedited=$?
+            printf '%s\n' "${unedited}" >"${call}.unedited"
+        } | LC_ALL=C grep -aoE '^[+]+@[0-9]+@' | tr -d '+@' | awk '!seen[$0]++' |
+            grep -Fxf "${REPLAY_LINES}" >"${call}.lines" || true
+        [[ "$(<"${call}.unedited")" == "$(<"${call}.status")" ]] || continue
+        ((SECONDS - started < 8)) || continue
+        : >"${call}.keep"
+    done
+}
+
+# unquoted: text with its quotes and backslashes removed, so a command reads the
+# same in a test's source as in the JSON the test sends.
+unquoted() { tr -d "\"'\\\\"; }
+
+# prepare_replays <test file>...: record the tests' calls to the unedited hook and
+# index them by executed line. Fails when there is nothing to replay.
+prepare_replays() {
+    local call payload n started pid
+    local -a text pids=()
+    mapfile -t text <"${REPLAY_TARGET}"
+    # The recorder takes the place of a comment, so no line moves.
+    [[ "${text[1]-}" == \#* ]] || return 1
+    write_replay_scripts || return 1
+    cp -a -- "${REPO_ROOT}" "${REPLAY_COPY}" || return 1
+    text[1]=". $(printf '%q' "${WORK_DIR}/recorder")"
+    printf '%s\n' "${text[@]}" >"${REPLAY_COPY}/${REPLAY_TARGET}" || return 1
+    started=${SECONDS}
+    (
+        export TMPDIR="${REPLAY_SCRATCH}"
+        run_tests "${REPLAY_COPY}" "$@"
+    ) || true
+    # Past about the cost of the test files themselves, replaying saves nothing.
+    replay_limit=$((SECONDS - started + 10))
+    cp -p -- "${REPLAY_TARGET}" "${REPLAY_COPY}/${REPLAY_TARGET}" || return 1
+
+    for call in "${REPLAY_CALLS}"/*.status; do
+        [[ -f "${call}" ]] && recorded+=("${call%.status}")
+    done
+    ((${#recorded[@]} > 0)) || return 1
+    for ((n = 0; n < JOBS; n++)); do
+        trace_calls "${n}" &
+        pids+=("$!")
+    done
+    for pid in "${pids[@]}"; do
+        wait "${pid}" || true
+    done
+
+    # Calls whose command stands in a line the change added to the tests go
+    # first. This only sets the order, so a missed match costs time, not a verdict.
+    git diff --no-color --unified=0 "${BASE_REF}" -- "$@" | sed -nE 's/^[+]([^+].*)$/\1/p' |
+        sed -E "s/\" (\\\$?[\"'])/\\n\\1/g" | unquoted |
+        sed -E 's/^[[:space:]$]+//; s/[[:space:]]+$//' | grep -E '.{8}' >"${WORK_DIR}/added" || true
+    for call in "${recorded[@]}"; do
+        [[ -f "${call}.keep" ]] || continue
+        payload="$(<"${call}.stdin")"
+        printf '%s\t%s\n' "${call}" "${payload//$'\n'/ }"
+    done >"${WORK_DIR}/payloads"
+    unquoted <"${WORK_DIR}/payloads" >"${WORK_DIR}/kept"
+    {
+        LC_ALL=C grep -aF -f "${WORK_DIR}/added" "${WORK_DIR}/kept" | cut -f1
+        cut -f1 "${WORK_DIR}/kept"
+    } | awk '!seen[$0]++ { print $0 ".lines" }' >"${WORK_DIR}/ordered"
+    tr '\n' '\0' <"${WORK_DIR}/ordered" | xargs -0 awk '{ print $1 " " FILENAME }' >"${REPLAY_INDEX}" || return 1
+    [[ -s "${REPLAY_INDEX}" ]]
+}
+
+# replay_catches <edited hook> <line>: 0 when a recorded call that executes the
+# line ends with another exit status under the edit. 1 says nothing about the
+# edit: the full test files decide.
+replay_catches() {
+    local hook="$1" site call want got started=${SECONDS}
+    local -a sites matching=()
+    [[ -s "${REPLAY_INDEX}" ]] || return 1
+    mapfile -t sites < <(replay_sites "$2")
+    for site in "${sites[@]}"; do
+        mapfile -t matching < <(grep "^${site} " "${REPLAY_INDEX}" | cut -d' ' -f2-)
+        ((${#matching[@]} == 0)) || break
+    done
+    for call in "${matching[@]}"; do
+        ((SECONDS - started < replay_limit)) || return 1
+        call="${call%.lines}"
+        want="$(<"${call}.status")"
+        got=0
+        replay "${hook}" "${call}" >/dev/null 2>&1 || got=$?
+        [[ "${got}" != "${want}" ]] || continue
+        got=0
+        replay "${REPLAY_COPY}/${REPLAY_TARGET}" "${call}" >/dev/null 2>&1 || got=$?
+        [[ "${got}" == "${want}" ]] || continue
+        got=0
+        replay "${hook}" "${call}" >/dev/null 2>&1 || got=$?
+        [[ "${got}" == "${want}" ]] || return 0
+    done
+    return 1
+}
+
 # worker <copy>: take each edit no other worker has taken (mkdir is the lock),
 # run it in this copy, restore the copy, then record the verdict. A worker that
 # cannot restore its copy stops without a verdict for that edit.
@@ -330,6 +520,9 @@ worker() {
                 verdict=invalid
             elif ! is_workflow "${target}" && ! "${BASH}" -n "${copy}/${target}" 2>/dev/null; then
                 verdict=invalid
+            elif [[ "${target}" == "${REPLAY_TARGET}" ]] &&
+                replay_catches "${copy}/${target}" "${edit_line[i]}"; then
+                verdict=replayed
             elif run_tests "${copy}" "${tests[@]}"; then
                 verdict=passed
             else
@@ -346,6 +539,7 @@ worker() {
 }
 
 caught=0
+replayed=0
 listed=0
 survived=0
 skipped_budget=0
@@ -376,6 +570,24 @@ if ((${#checked_targets[@]} > 0)); then
         ((baseline_failed == 0)) || die "the tests for ${target} fail before any edit (${target_tests[*]}), run in ${JOBS} copies at once; fix them or the host first"
     done
 
+    # The calls to replay for the edits of REPLAY_TARGET, if there are any.
+    recorded=()
+    replay_limit=0
+    mapfile -t replay_text < <(cat -- "${REPLAY_TARGET}" 2>/dev/null)
+    for ((i = 0; i < edit_count; i++)); do
+        [[ "${edit_target[i]}" != "${REPLAY_TARGET}" ]] || replay_sites "${edit_line[i]}"
+    done >"${REPLAY_LINES}"
+    if [[ -s "${REPLAY_LINES}" ]]; then
+        read -r -a target_tests <<<"${TESTS_FOR[${REPLAY_TARGET}]}"
+        if prepare_replays "${target_tests[@]}"; then
+            printf 'mutation-check: replaying %d of the %d calls the tests make to %s\n' \
+                "$(wc -l <"${WORK_DIR}/kept")" "${#recorded[@]}" "${REPLAY_TARGET}"
+        else
+            : >"${REPLAY_INDEX}"
+            printf 'mutation-check: no calls to %s to replay; every edit runs its full test files\n' "${REPLAY_TARGET}"
+        fi
+    fi
+
     pids=()
     for copy in "${copies[@]}"; do
         worker "${copy}" &
@@ -394,6 +606,10 @@ for ((i = 0; i < edit_count; i++)); do
     [[ -f "${VERDICTS}/${i}" ]] && read -r verdict <"${VERDICTS}/${i}"
     case "${verdict}" in
     caught) caught=$((caught + 1)) ;;
+    replayed)
+        caught=$((caught + 1))
+        replayed=$((replayed + 1))
+        ;;
     invalid) invalid=$((invalid + 1)) ;;
     unrun) skipped_budget=$((skipped_budget + 1)) ;;
     passed)
@@ -415,6 +631,9 @@ done
 
 printf 'mutation-check: %d caught, %d listed as equivalent, %d survived, %d not valid bash, %d not run (budget %ss)\n' \
     "${caught}" "${listed}" "${survived}" "${invalid}" "${skipped_budget}" "${BUDGET}"
+if [[ -s "${REPLAY_INDEX}" ]]; then
+    printf 'mutation-check: %d of the caught edits were caught by a replayed call\n' "${replayed}"
+fi
 if ((survived > 0)); then
     printf '%s' "${survivor_report}"
     echo "Add a test that fails on each survivor, or list it in tests/mutation-survivors.txt with the reason no test can tell." >&2
