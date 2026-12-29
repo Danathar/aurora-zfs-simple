@@ -3095,6 +3095,38 @@ corpus_row refuse "1 env: an assignment on a call, a child shell in the body" \
     "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
 corpus_row refuse "1 env: an assignment on a caller, behind time" \
     "f() ( setarch x86_64 git diff ); g() { f; }; X=1 time g"
+# A substitution or array value between the assignment and the call ends no
+# command (#632).
+corpus_row refuse "1 env: a process substitution between an assignment and a call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog X=<(echo) f"
+corpus_row refuse "1 env: the same, through eval" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog X=<(echo) eval f"
+corpus_row refuse "1 env: a command substitution between an assignment and a call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog X=\$(echo p) f"
+corpus_row refuse "1 env: an array between an assignment and a call" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=/tmp/prog A=(x) f"
+corpus_row refuse "1 group: an output file before a substituted value and a call" \
+    "f() { git diff HEAD; }; >out.txt X=\$(echo p) f"
+corpus_row refuse "1 group: an output file after a call with a substituted value" \
+    "f() { git diff HEAD; }; X=<(echo) f >out.txt"
+corpus_row allow "1 group: a function's name after a substitution argument" \
+    "f() { git log -1; }; echo \$(date) f >out.txt"
+corpus_row allow "1 group: a function's name after a process substitution argument" \
+    "f() { git log -1; }; echo <(date) f >out.txt"
+corpus_row allow "1 env: an assignment inside an earlier subshell" \
+    "f() { git log -1; }; (A=1 true); (f)"
+# A redirection after a body's real end, when a plain-text ]] } came first.
+corpus_row refuse "1 group: output after a body's end that follows a plain-text ]] }" \
+    'f() { echo ]] }; git diff HEAD; [[ a ]] } >out.txt; f'
+corpus_row refuse "1 group: input after a body's end that follows a plain-text ]] }" \
+    'f() { echo ]] }; git log --stdin; [[ a ]] } <.env; f'
+corpus_row refuse "1 group: the same on a group that is no function" \
+    '{ echo ]] }; git diff HEAD; [[ a ]] } >out.txt'
+corpus_row allow "1 group: a brace argument after a closed group" \
+    '{ git log -1; }; echo } >out.txt'
+corpus_row allow "1 group: a brace argument after a closed group, reading" \
+    '{ git log -1; }; echo } <.env'
+
 corpus_row allow "1 env: export after a child-shell function call" \
     "f() { bash -c 'git log -1'; }; f; export FOO=1"
 corpus_row allow "1 env: a child-shell body that is not called" \

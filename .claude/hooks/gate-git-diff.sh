@@ -2455,6 +2455,8 @@ group_kinds=()  # per open group: `{`, `for{` (a for ((...)) body's brace), `(`,
 group_starts=() # the entry that opened it
 group_writes=() # 1 once git or a gated prefix runs inside it
 group_reads=()  # 1 once git runs inside it
+group_resumes=() # 1 where it opened with the command's name still to come
+closed_resume=0  # that, for the group pop_group ended
 case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
 closed_kind=''  # the group pop_group ended, and what ran inside it
 closed_writes=0
@@ -2474,6 +2476,7 @@ push_group() {
   group_starts+=("$2")
   group_writes+=(0)
   group_reads+=(0)
+  group_resumes+=($((group_command == 1)))
   case_states+=(head)
   fn_body_names[$2]="${fn_def_name}"
   fn_def_name=''
@@ -2492,6 +2495,7 @@ pop_group() {
     closed_kind="${group_kinds[p]}"
     closed_writes="${group_writes[p]}"
     closed_reads="${group_reads[p]}"
+    closed_resume="${group_resumes[p]}"
     fn_body_end[group_starts[p]]=${idx}
     # A function's body: a later call of the name runs what ran here.
     if [[ -n "${fn_body_names[group_starts[p]]}" ]] && ((closed_writes)); then
@@ -2499,11 +2503,32 @@ pop_group() {
       ((closed_reads)) && fn_reads+="${fn_body_names[group_starts[p]]} "
     fi
     while ((${#group_kinds[@]} > p)); do
-      unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'case_states[-1]'
+      unset 'group_kinds[-1]' 'group_starts[-1]' 'group_writes[-1]' 'group_reads[-1]' 'group_resumes[-1]' 'case_states[-1]'
     done
     return 0
   done
   return 1
+}
+
+# Sets call_prefix to the words and redirections that stand before entry $1 in
+# its own command, nearest first. A `$(...)`, `<(...)` or array value among
+# them is stepped over whole: its separators end no command of this one, so
+# `NAME=value X=<(echo) f` still carries NAME to f (#632).
+command_prefix() {
+  local k depth=0
+  call_prefix=()
+  for ((k = $1 - 1; k >= 0; k--)); do
+    if [[ "${kinds[k]}" == sep ]]; then
+      case "${words[k]}" in
+      ')' | '$)') ((depth++)) ;;
+      '(' | '$(') ((depth--)) ;;
+      *) ((depth)) || break ;;
+      esac
+      ((depth < 0)) && break
+    elif ((!depth)); then
+      call_prefix+=("${k}")
+    fi
+  done
 }
 
 # Sets call_writes and call_reads for a call of the name $1: 1 when the body
@@ -2595,7 +2620,7 @@ for ((idx = 0; ; idx++)); do
     # Start again with nothing open and no function known. `fn_late` and the
     # names in `fn_body_names` are kept: each only adds a refusal further on.
     plain_reading=1
-    group_kinds=() group_starts=() group_writes=() group_reads=() case_states=()
+    group_kinds=() group_starts=() group_writes=() group_reads=() group_resumes=() case_states=()
     fn_def_name='' fn_writes=' ' fn_reads=' ' fn_body_calls=() fn_body_end=()
     group_command=1 group_function=0 group_time=0 for_brace_pending=0
     idx=0
@@ -2632,11 +2657,15 @@ for ((idx = 0; ; idx++)); do
   # (`(git diff HEAD) }`, `(git diff HEAD) fi }`, `[[ a ]] }`), when the first
   # reading closed the body early at a plain-text `}`. Close nothing, but
   # record what each open body has already run. A group that is no function's
-  # body has an empty name, which records nothing.
+  # body has an empty name, which records nothing. Such a `}` may also be the
+  # real end of an open group, so the redirections after it are held to what
+  # the open groups ran: `{ git diff HEAD; [[ a ]] } >.env` (#632). At a `}`
+  # that does close a group, pop_group below replaces what is set here.
   if ((plain_reading)) && [[ "${kinds[idx]}" == word && "${raw}" == '}' ]]; then
+    closed_kind='}' closed_writes=0 closed_reads=0
     for ((g = 0; g < ${#group_kinds[@]}; g++)); do
-      ((group_writes[g])) && fn_writes+="${fn_body_names[group_starts[g]]} "
-      ((group_reads[g])) && fn_reads+="${fn_body_names[group_starts[g]]} "
+      ((group_writes[g])) && fn_writes+="${fn_body_names[group_starts[g]]} " closed_writes=1
+      ((group_reads[g])) && fn_reads+="${fn_body_names[group_starts[g]]} " closed_reads=1
     done
   fi
   if ((! plain_reading)) && [[ "${kinds[idx]}" == word && "${raw}" == ']]' ]]; then
@@ -2677,9 +2706,9 @@ for ((idx = 0; ; idx++)); do
         pop_group '('
         group_command=2
       else
-        pop_group '$'
-        closed_kind=''
         group_command=0
+        pop_group '$' && group_command=${closed_resume}
+        closed_kind=''
       fi
       ;;
     ')')
@@ -2688,8 +2717,10 @@ for ((idx = 0; ; idx++)); do
         pop_group "${top_kind}"
         group_command=2
         if [[ "${closed_kind}" == '$' ]]; then
+          # A substitution or array in an assignment leaves the command's name
+          # still to come (`X=$(date) f`); one among its arguments does not.
           closed_kind=''
-          group_command=0
+          group_command=${closed_resume}
         elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
           # The `))` that ends a `for ((...))` header: the body, a `do` or a
           # `{` (optionally after a `;`), follows where a command name stands.
@@ -2789,7 +2820,10 @@ for ((idx = 0; ; idx++)); do
       fi
       ;;
     *)
-      [[ "${words[idx]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || group_command=0
+      # The `<(` of `X=<(...)` is the value of the assignment before it.
+      assigned_at=${idx}
+      [[ "${raw}" == [\<\>]'(' ]] && ((idx > 0)) && assigned_at=$((idx - 1))
+      [[ "${words[assigned_at]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] || group_command=0
       # Every open group keeps the names called in it, for call_runs.
       for ((g = 0; g < ${#group_kinds[@]}; g++)); do
         fn_body_calls[group_starts[g]]+=" ${words[idx]} "
@@ -2799,8 +2833,8 @@ for ((idx = 0; ; idx++)); do
       # `NAME=value f` puts the assignment in the environment of every command
       # the body runs, as an earlier export does.
       call_assigned=0
-      for ((k = idx - 1; k >= 0; k--)); do
-        [[ "${kinds[k]}" == sep ]] && break
+      command_prefix "${idx}"
+      for k in "${call_prefix[@]}"; do
         [[ "${kinds[k]}" == word && "${raw_words[k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] &&
           call_assigned=1
       done
@@ -2822,8 +2856,7 @@ for ((idx = 0; ; idx++)); do
         # A redirection written before the name is the call's too:
         # `f() { git diff HEAD; }; >.env f` writes the diff into .env. Only a
         # `target` has an operator, so the checks pass over every other word.
-        for ((k = idx - 1; k >= 0; k--)); do
-          [[ "${kinds[k]}" == sep ]] && break
+        for k in "${call_prefix[@]}"; do
           if redirection_writes_a_path "${redirects[k]}" "${words[k]}"; then
             refuse "${GROUPED_REDIRECT_MSG}"
           fi
