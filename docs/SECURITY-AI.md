@@ -406,6 +406,21 @@ the command name alone would have looked fine:
   diff` moves the session the same way and is refused like the typed `cd`; a
   harmless `eval` (`eval 'echo hi'; git log -1`) is unaffected. Run `cd` back
   to the checkout as a command of its own.
+- **code that runs later than it is written.** A function's body runs where
+  it is called, a `trap` action when the trap fires, and a loop's body again
+  after itself, so each sees a `cd` or an export written below it:
+  `trap 'git diff -- a .env' EXIT; cd /tmp` prints the `.env` in `/tmp`. When
+  such code runs git or an allow-listed command, the string is read again as
+  if the change came first, and refused if that is. That reading takes the
+  whole string, so a checked command that ran once before the change is refused
+  too: `git log -1; f() { podman ps; }; cd /tmp; f` is refused though only
+  `podman ps` runs after the `cd`. Run the two parts as separate commands. A
+  `mapfile -C` or `readarray -C` callback counts as a call. With such a trap, an
+  assignment on a function call, or on `eval`, `exit`, `source`, `.`,
+  `mapfile` or `readarray`, also behind `command` or `builtin`, is refused
+  too, since the trap can fire while it is in place. A change that comes after the last call or after the loop
+  (`for i in 1 2; do git log -1; done; cd /tmp`) is unaffected. What a `trap`
+  action itself changes (`trap 'cd /tmp' DEBUG`) is not read.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the
