@@ -3630,6 +3630,16 @@ corpus_row allow "1 env: a process substitution before a command, then a functio
     "f() { git log -1; }; FOO=1 A=<(echo x) true; f"
 corpus_row allow "1 env: an assignment-shaped argument, then a process substitution" \
     "f() { git log -1; }; f FOO=1 <(echo x) HEAD"
+# Every word of eval's text can name the function; words of another command, and
+# the file a redirection names, cannot.
+corpus_row refuse "1 env: a setting, then an array before eval of text that calls a function later" \
+    "f() { git diff; }; GIT_EXTERNAL_DIFF=./p A=(x) eval 'true; f'"
+corpus_row allow "1 env: a setting, then an array before eval of a harmless command" \
+    "f() { git log -1; }; FOO=1 A=(x) eval ls"
+corpus_row allow "1 env: the same, reading a file with the function's name" \
+    "f() { git log -1; }; FOO=1 A=(x) eval ls <f"
+corpus_row allow "1 env: a setting, then an array before a command that prints eval and the name" \
+    "f() { git log -1; }; FOO=1 A=(x) echo eval f"
 
 # Inside a `$(...)` each `)` ends what it opened, so a setting there still reaches
 # the program after a `<(...)`, an array, a function's `()` or a case pattern (#634).
