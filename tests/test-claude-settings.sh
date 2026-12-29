@@ -3692,6 +3692,8 @@ corpus_row refuse "1 paren: an expansion after a process substitution in a wrapp
     "env A=\$(cat <(x) foo \$X) true"
 corpus_row refuse "1 paren: a setting before a value whose function runs git" \
     "FOO=1 x=\$(f() { git log -1; }; f)"
+corpus_row refuse "1 paren: a denied read before a process substitution holding a subshell" \
+    "<.env <((true)) git log -1"
 # The same shapes with nothing to refuse still run.
 corpus_row allow "1 paren: an ordinary case inside a substitution" \
     "echo \$(case x in x) git log -1;; esac)"
@@ -5564,6 +5566,10 @@ mutation "the second reading, where the first ) ends a substitution" \
 mutation "reading the ) after a case pattern as closing nothing" \
     '&& note_case_word "${raw_word}"' '&& :' \
     "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo y;; esac) bash -c 'git diff'"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "resuming a command only at the ) of a paren that saved it" \
+    '((${cmd_saved[paren_opens[idx]]:-0}))' '((${#cmd_stack[@]}))' \
+    "<.env <((true)) git log -1"
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"
