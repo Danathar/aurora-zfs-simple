@@ -3682,6 +3682,16 @@ corpus_row refuse "1 paren: a here-document ended by the closing paren" \
     $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff'
 corpus_row refuse "1 paren: the same, with the delimiter again after it" \
     $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff\nEOF\n'
+# What is refused when the first `)` inside a `$(...)` is taken for its end stays
+# refused: the words after it may be names, and a setting outside reaches it.
+corpus_row refuse "1 paren: an expansion after arithmetic" \
+    "echo \$((1)) \$X"
+corpus_row refuse "1 paren: an expansion after a substitution that holds a subshell" \
+    "echo \$( (true) ) \$X"
+corpus_row refuse "1 paren: an expansion after a process substitution in a wrapper's setting" \
+    "env A=\$(cat <(x) foo \$X) true"
+corpus_row refuse "1 paren: a setting before a value whose function runs git" \
+    "FOO=1 x=\$(f() { git log -1; }; f)"
 # The same shapes with nothing to refuse still run.
 corpus_row allow "1 paren: an ordinary case inside a substitution" \
     "echo \$(case x in x) git log -1;; esac)"
@@ -4890,8 +4900,10 @@ corpus_row allow "5 option: a comment in eval's text and quoted lines after it" 
     $'eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\''
 corpus_row allow "5 option: a write on unparseable eval text naming no gated command" \
     "eval 'echo hi; )' >out.txt; git log -1"
-# A `)` in eval's text inside a `$(...)` ends no substitution, so it must not part
-# what that text sets up from the git command after it.
+# A `)` in eval's text inside a `$(...)` must not part what that text sets up from
+# the git command after it, also where the hook takes it for the end of the `$(`.
+corpus_row refuse "5 option: eval cd after a ) in an expansion inside a substitution" \
+    "echo \$(eval 'x=\${y%)} cd /tmp'; git diff -- x .env)"
 corpus_row refuse "5 option: eval defines an exporting function inside a quoted substitution" \
     "echo \"\$(eval 'f() { export GIT_EXTERNAL_DIFF=/tmp/prog; }'; f; git diff HEAD)\""
 corpus_row refuse "5 option: eval defines a cd function inside a quoted substitution" \
@@ -4918,7 +4930,8 @@ for opener in '<(' '>('; do
     corpus_row allow "5 option: eval that changes nothing first inside ${opener}" \
         "cat ${opener}eval 'echo hi'; git log -1)"
 done
-# A comment in the text must not be joined to the quoted lines after it.
+# Only a `)` in the text, and only inside a substitution, calls for the second
+# reading, which joins a comment in the text to the quoted lines after it.
 corpus_row allow "5 option: a parenthesis in a comment in eval's text outside a substitution" \
     $'eval \'echo hi # x)\'; echo \'a\ncd /tmp; git log -1 #\''
 corpus_row allow "5 option: a comment in eval's text inside a substitution" \
@@ -5539,7 +5552,13 @@ mutation "reading the first eval as the group it is" \
     "eval 'git diff HEAD' >.env"
 mutation "pairing a ) inside a substitution with a ( that is no substitution's" \
     "open_paren # a subshell's, a function's or an array's" ':' \
-    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
+    "echo \$(f() { GIT_EXTERNAL_DIFF=./p git diff; }; f)"
+mutation "reading eval's text again when a ) in it ends the substitution early" \
+    '&& eval_split=1' '&& eval_split=0' \
+    "echo \$(eval 'x=\${y%)} cd /tmp'; git diff -- x .env)"
+mutation "the second reading, where the first ) ends a substitution" \
+    '((mixed_parens && !first_paren))' '((0))' \
+    "echo \$((1)) \$X"
 # shellcheck disable=SC2016 # the find string is the hook's own source text
 mutation "reading the ) after a case pattern as closing nothing" \
     '&& note_case_word "${raw_word}"' '&& :' \

@@ -321,6 +321,15 @@ if [[ "${1-}" != --within-budget ]]; then
   ((status == 124 || status == 137)) && refuse "${BUDGET_MSG}"
   exit "${status}"
 fi
+# A reading this hook starts of another text is marked the same way. With
+# `--first-paren` the reading takes the first `)` inside a `$(...)` for its end
+# (see the end of this file), and so does every reading it starts.
+GATE_MODE=(--within-budget)
+first_paren=0
+if [[ "${2-}" == --first-paren ]]; then
+  GATE_MODE+=(--first-paren)
+  first_paren=1
+fi
 
 DIFF_MSG='blocked: this git diff would compare paths as plain files (git'"'"'s --no-index mode, which needs no flag once two operands are given), so it prints any file on disk -- cosign.key, a .env, a private key outside this repository -- past the Read(...) deny rules in .claude/settings.json. Describe such a file with ls -l or wc -c instead.'
 
@@ -556,6 +565,8 @@ after_redirect=0   # the previous unquoted character was `<` or `>`
 # open paren, or for a `case` the part of it being read (`case` before its `in`,
 # `pattern`, `body`). The first element is empty and stands for none.
 paren_stack=('')
+subst_depth=0      # open `$(` substitutions, when the first `)` ends the innermost
+mixed_parens=0     # 1 when that reading may differ from the pairing of each `)`
 paren_opens=()     # per `)` or `$)`: the entry it closes; unset for one that closes nothing
 heredoc_parens=()  # paren_stack outside the here-document bodies being read
 extglob_depth=0    # open parentheses of an extended glob in the word being read
@@ -983,6 +994,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
       push_sep '$('
       open_paren
+      ((subst_depth++))
     else
       # `NAME=(` opens an array assignment: the words up to its `)` are the
       # array's values, not a command, so the name scan does not read them
@@ -1005,7 +1017,10 @@ for ((i = 0; i < ${#command_string}; i++)); do
       unset 'paren_stack[-1]' # a `case` with no `esac` before this `)`
     done
     paren_top="${paren_stack[-1]}"
-    if [[ -z "${paren_top}" ]]; then
+    if ((first_paren)); then
+      if ((subst_depth > 0)); then push_sep '$)'; else push_sep ')'; fi
+      paren_opens[${#words[@]} - 1]=$((${#words[@]} - 1)) # ends whatever is open
+    elif [[ -z "${paren_top}" ]]; then
       push_sep ')'
     elif [[ "${paren_top}" == pattern ]]; then
       paren_stack[-1]=body
@@ -1016,6 +1031,13 @@ for ((i = 0; i < ${#command_string}; i++)); do
       if [[ "${words[paren_top]}" == '$(' ]]; then push_sep '$)'; else push_sep ')'; fi
       paren_opens[${#words[@]} - 1]=${paren_top}
     fi
+    # Only a `)` that ends no `$(` and stands inside something else, or that
+    # closes nothing, is read differently when the first `)` ends a `$(`.
+    if [[ "${words[-1]}" == ')' ]] &&
+      { ((subst_depth > 0 || in_body || ${#paren_stack[@]} > 1)) || [[ -z "${paren_opens[${#words[@]} - 1]:-}" ]]; }; then
+      mixed_parens=1
+    fi
+    ((subst_depth > 0)) && ((subst_depth--))
     ;;
   ';')
     push_sep ';'
@@ -2151,7 +2173,8 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
       reset_command
       continue
     fi
-    if [[ -n "${paren_opens[idx]:-}" ]] && ((${cmd_saved[paren_opens[idx]]:-0})); then
+    if [[ -n "${paren_opens[idx]:-}" ]] &&
+      { ((${cmd_saved[paren_opens[idx]]:-0})) || ((first_paren && ${#cmd_stack[@]})); }; then
       check_gated_command
       read -r cmd_writes cmd_reads cmd_subst cmd_heredoc cmd_assign cmd_bash cmd_named cmd_gated cmd_git cmd_export cmd_export_idx cmd_xargs cmd_prefix <<<"${cmd_stack[-1]}"
       unset 'cmd_stack[-1]'
@@ -2844,12 +2867,21 @@ for ((idx = 0; ; idx++)); do
       group_command=1
       ;;
     '$)')
-      group_command=0
-      if pop_group '$'; then
-        value_opens[idx]=${closed_start}
-        argument_sub_end=${idx}
+      if [[ "${top_kind}" == '(' ]]; then
+        # The split counts only `$(`, so the `)` of a subshell written
+        # directly inside one (`$( ( git diff HEAD ) >.env )`) arrives as
+        # `$)`. It ends that subshell, and a redirection after it is the
+        # subshell's: keep what it was in `closed_*` as a `)` would.
+        pop_group '('
+        group_command=2
+      else
+        group_command=0
+        if pop_group '$'; then
+          value_opens[idx]=${closed_start}
+          argument_sub_end=${idx}
+        fi
+        closed_kind=''
       fi
-      closed_kind=''
       ;;
     ')')
       if [[ "${top_kind}" == '(' || "${top_kind}" == '$' ]]; then
@@ -4263,7 +4295,7 @@ expands_to_gated_command() {
 refuse_if_refused_alone() {
   local program="$1" inner="$2" reason status
   reason="$(jq -nc --arg c "${inner}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)"
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)"
   status=$?
   ((status == 0)) && return 0
   refuse "${UNLISTED_PROGRAM_MSG} Here ${program} runs \`${inner}\`, and on its own that command is refused: ${reason:-the reading exited ${status}}"
@@ -4274,7 +4306,7 @@ refuse_if_refused_alone() {
 for text in "${heredoc_rereads[@]}"; do
   [[ "${text}" == *[\'\"]* ]] || continue
   reason="$(jq -nc --arg c "${text}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: reading the text after a here-document failed}"
 done
 
@@ -4428,7 +4460,7 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
 done
 if ((quoted_substitution)) && mentions_gated_command "${rq_live}"; then
   reason="$(jq -nc --arg c "${rq_out}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${QUOTED_SUBST_MSG} The reason: ${reason:-the reading failed}"
 fi
 
@@ -4581,7 +4613,7 @@ printed_text() {
 # the first word that names a command, and every later word is read as above.
 unlisted_program_refusal() {
   local indices=("$@") pos idx first=-1 names=0 program inner cut cluster text only expanded later moved='' armed=0
-  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses
+  local shell_value segment_start segment_end eval_lead eval_env eval_redirects eval_dashes eval_parses eval_split
   local eval_text rest_text rest_depth eval_tick eval_subst feeder late=0 body
   local -a texts expansions feeders=()
   for idx in "${indices[@]}"; do
@@ -4766,6 +4798,7 @@ unlisted_program_refusal() {
   fi
   if [[ "${program}" == eval ]]; then
     eval_text=''
+    eval_split=0 # 1 when the group reading may have cut eval's text short
     eval_dashes=1 # eval drops a `--` that comes first
     for idx in "${indices[@]}"; do
       if ((idx > first)) && [[ "${kinds[idx]}" == word ]]; then
@@ -4864,6 +4897,13 @@ unlisted_program_refusal() {
       fi
       if ((eval_parses)); then
         eval_group_read=1
+        # Inside a `$(...)` the split may take a `)` for the one that ends it:
+        # any `)` when the string is read with the first one as the end, and
+        # the one of `${x%)}` in both readings. In eval's text, unquoted by
+        # that reading, it parts what the text does from the git command after
+        # it: `echo "$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"`.
+        # The reading below keeps the two together, so it is made as well.
+        ((${#outer_commands[@]})) && [[ "${eval_text}" == *')'* ]] && eval_split=1
       elif ((redirected)) && mentions_gated_command "${eval_text}"; then
         # What the shell runs of such text before it gives up on it still
         # writes where eval's output goes: `eval 'git diff HEAD; cat <<X'
@@ -4901,8 +4941,9 @@ unlisted_program_refusal() {
     done
     # The group reading above holds the rest of the string too, so once it ran
     # neither this eval nor a later one is read again here: both readings for
-    # each of several evals would take exponential time.
-    if ((!eval_group_read)) && [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
+    # each of several evals would take exponential time. The exception is the
+    # eval whose text that reading may have cut short.
+    if ((!eval_group_read || eval_split)) && [[ -n "${eval_text}" ]] && mentions_gated_command "${rest_text}"; then
       refuse_if_refused_alone "${program}" "${eval_text}${rest_text% }"
     fi
   fi
@@ -5268,7 +5309,7 @@ later_change_reaches() {
 later_read() {
   local reason
   reason="$(jq -nc --arg c "$1${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${LATER_MSG} ${reason:-the reading failed}"
 }
 
@@ -5322,5 +5363,16 @@ if ((${#later_moves[@]} || later_export >= 0 || ${#assigned_calls[@]})); then
 fi
 ((later_dir)) && later_read 'cd / && '
 ((later_env)) && later_read 'export exported; '
+
+# The string is read once more with the first `)` inside a `$(...)` taken for its
+# end, whatever that `)` closes, and refused when either reading refuses it.
+# That was the only reading before #634. It holds words the pairing knows to be
+# arguments to the name rules (`echo $((1)) $X`) and keeps a setting on the
+# commands inside a function in a value, so dropping it would allow more.
+if ((mixed_parens && !first_paren)); then
+  reason="$(jq -nc --arg c "${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" --first-paren 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: the second reading of this command failed}"
+fi
 
 exit 0
