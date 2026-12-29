@@ -3643,6 +3643,12 @@ corpus_row refuse "1 paren: a setting, then an array before git" \
     "echo \$(GIT_EXTERNAL_DIFF=./p A=(x) git diff)"
 corpus_row refuse "1 paren: a setting in a function's body" \
     "echo \$(f() { GIT_EXTERNAL_DIFF=./p git diff; }; f)"
+corpus_row refuse "1 paren: an array whose values spell a case" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(case x in x) git diff)"
+corpus_row refuse "1 paren: the same, before a child shell" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(case x in x) bash -c 'git diff')"
+corpus_row refuse "1 paren: a process substitution whose arguments spell a case" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo do case in) git diff)"
 corpus_row refuse "1 paren: a setting in a case clause" \
     "echo \$(case x in x) GIT_EXTERNAL_DIFF=./p git diff;; esac)"
 # The `)` of a case pattern ends no substitution around the case.
@@ -5570,6 +5576,9 @@ mutation "reading the ) after a case pattern as closing nothing" \
 mutation "resuming a command only at the ) of a paren that saved it" \
     '((${cmd_saved[paren_opens[idx]]:-0}))' '((${#cmd_stack[@]}))' \
     "<.env <((true)) git log -1"
+mutation "reading again with case taken for an ordinary word" \
+    '((saw_case && !first_paren))' '((0))' \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo do case in) git diff)"
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"

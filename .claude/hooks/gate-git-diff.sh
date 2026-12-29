@@ -330,6 +330,13 @@ if [[ "${2-}" == --first-paren ]]; then
   GATE_MODE+=(--first-paren)
   first_paren=1
 fi
+# With `--plain-case` the reading takes `case` and `esac` for ordinary words, so
+# every `)` pairs with the last open paren (see the end of this file).
+plain_case=0
+if [[ "${2-}" == --plain-case ]]; then
+  GATE_MODE+=(--plain-case)
+  plain_case=1
+fi
 
 DIFF_MSG='blocked: this git diff would compare paths as plain files (git'"'"'s --no-index mode, which needs no flag once two operands are given), so it prints any file on disk -- cosign.key, a .env, a private key outside this repository -- past the Read(...) deny rules in .claude/settings.json. Describe such a file with ls -l or wc -c instead.'
 
@@ -567,6 +574,7 @@ after_redirect=0   # the previous unquoted character was `<` or `>`
 paren_stack=('')
 subst_depth=0      # open `$(` substitutions, when the first `)` ends the innermost
 mixed_parens=0     # 1 when that reading may differ from the pairing of each `)`
+saw_case=0         # 1 once a word was taken for the `case` statement
 paren_opens=()     # per `)` or `$)`: the entry it closes; unset for one that closes nothing
 heredoc_parens=()  # paren_stack outside the here-document bodies being read
 extglob_depth=0    # open parentheses of an extended glob in the word being read
@@ -660,11 +668,13 @@ hash_is_text() {
 # separator (whose typed spelling is empty) or another reserved word.
 note_case_word() {
   local top="${paren_stack[-1]}"
+  ((plain_case)) && return 0
   if [[ "$1" == in ]]; then
     [[ "${top}" == case ]] && paren_stack[-1]=pattern
   elif [[ "${raw_words[*]: -1}" == @(''|'{'|'}'|'!'|']]'|if|then|elif|else|while|until|do|fi|done|'esac'|in|time|-p|coproc) ]]; then
     if [[ "$1" == case && "${top}" != pattern ]]; then
       paren_stack+=(case)
+      saw_case=1
     elif [[ "$1" == 'esac' && "${top}" == @(pattern|body) && "${words[-1]}" != '|' ]]; then
       unset 'paren_stack[-1]' # `x|esac)` is a pattern, not the end
     fi
@@ -5364,6 +5374,9 @@ fi
 ((later_dir)) && later_read 'cd / && '
 ((later_env)) && later_read 'export exported; '
 
+# The other readings below are started by this one only.
+((plain_case)) && exit 0
+
 # The string is read once more with the first `)` inside a `$(...)` taken for its
 # end, whatever that `)` closes, and refused when either reading refuses it.
 # That was the only reading before #634. It holds words the pairing knows to be
@@ -5373,6 +5386,17 @@ if ((mixed_parens && !first_paren)); then
   reason="$(jq -nc --arg c "${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
     CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" --first-paren 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: the second reading of this command failed}"
+fi
+
+# Telling the `case` statement from the word `case` takes bash's whole grammar:
+# in `A=(case x in x)` and `<(echo do case in)` it is text, and a `)` taken for a
+# pattern's closes nothing, so the setting before it is lost. Where a `case` was
+# counted, the string is read once more with none, and refused when that reading
+# refuses it.
+if ((saw_case && !first_paren)); then
+  reason="$(jq -nc --arg c "${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" --plain-case 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: the reading of this command without case failed}"
 fi
 
 exit 0
