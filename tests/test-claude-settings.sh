@@ -3122,6 +3122,7 @@ corpus_row refuse "1 group: input after a body's end that follows a plain-text ]
     'f() { echo ]] }; git log --stdin; [[ a ]] } <.env; f'
 corpus_row refuse "1 group: the same on a group that is no function" \
     '{ echo ]] }; git diff HEAD; [[ a ]] } >out.txt'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
 corpus_row refuse "1 group: the same when the [[ ]] holds a substitution" \
     '{ echo ]] }; git diff HEAD; [[ -n $(x) ]] } >out.txt'
 corpus_row allow "1 group: a brace argument after a closed group" \
