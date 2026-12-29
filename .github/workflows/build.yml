@@ -12,9 +12,31 @@ on:
   push:
     branches:
       - main
+    # Paths that cannot change the image. A push that builds signs a new image
+    # and moves `latest`, so every machine following it downloads an update; a
+    # push touching only these would ship one with nothing new in it.
+    #
+    # The rule for adding a path: nothing in it is copied into the image, and
+    # no step of the build job reads it. Add it to coverage-gate.yml's push
+    # paths too, which runs the shell suite for it. tests/test-ci-workflows.sh
+    # checks both. Pull requests keep the shorter list above, so a change to
+    # any of these is still built, unpublished, before it merges.
     paths-ignore:
       - '**/README.md'
       - 'docs/**'
+      - '**/*.md'
+      - 'tests/**'
+      - '.claude/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/prompts/**'
+      - '.github/labeler.yml'
+      - '.github/auto-qa-tuning.json'
+      - '.cursorrules'
+      - '.editorconfig'
+      - '.gitignore'
+      - '.shellcheckrc'
+      - 'LICENSE'
+      - 'renovate.json'
   workflow_dispatch:
 
 env:
@@ -66,8 +88,8 @@ jobs:
   # still pass under an edit tests/mutation-survivors.txt does not list.
   # Advisory: not a required check.
   #
-  # It lives here, not in coverage-gate.yml, because that workflow only starts
-  # on README, docs and workflow changes: a pull request that changes only a
+  # It lives here, not in coverage-gate.yml, because on a pull request that
+  # workflow only starts on README, docs and workflow changes: a pull request that changes only a
   # script never ran it there.
   mutation:
     name: Mutation check (changed lines)

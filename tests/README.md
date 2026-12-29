@@ -1189,8 +1189,9 @@ files are checked against the tree: `cosign.key` and `.env` are denied to
 `Read`, gitignored, and tracked by nothing, which is the order those three
 defences belong in.
 
-`build.yml` does not `paths-ignore` `.claude/**`, so a change to that file runs
-this suite.
+A pull request changing that file runs this suite in `build.yml`; after the
+merge, `coverage-gate.yml` runs it, because a push touching only `.claude/**`
+builds no image.
 
 ## The editor settings
 
@@ -1247,7 +1248,9 @@ nightly suite jobs install the same dependencies. All three select the system
 Python explicitly so it sees the PyYAML package installed by apt.
 
 `build.yml` sets `paths-ignore` for `README.md` and `docs/**` though, so a
-change touching only those starts no run there.
+change touching only those starts no run there. On a push to `main` it also
+ignores the tests, the agent settings and the other files that cannot change the
+image, so that merging them publishes no new one.
 `.github/workflows/coverage-gate.yml` triggers on that complement and runs the
 same suite, so a docs-only change is no longer the one kind of change nothing
 verifies. One workflow or the other runs the suite; a change touching both docs
