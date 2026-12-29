@@ -7,7 +7,8 @@ name: Coverage gate
 # That workflow sets `paths-ignore` for README.md and docs/**, so a pull request
 # touching only those starts no run at all. A docs-only change was the one kind
 # of change here that nothing verified — including the docs-versus-tree checks
-# the suite is the natural home for.
+# the suite is the natural home for. On a push to main it ignores more: every
+# path that cannot change the image, so that no new image is published for it.
 #
 # The trigger here covers the complement of that paths-ignore, so for a given
 # change one workflow or the other runs the suite rather than both. A pull
@@ -43,10 +44,24 @@ on:
   push:
     branches:
       - main
+    # build.yml's push paths-ignore, plus the workflows.
     paths:
       - 'README.md'
       - '**/README.md'
       - 'docs/**'
+      - '**/*.md'
+      - 'tests/**'
+      - '.claude/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/prompts/**'
+      - '.github/labeler.yml'
+      - '.github/auto-qa-tuning.json'
+      - '.cursorrules'
+      - '.editorconfig'
+      - '.gitignore'
+      - '.shellcheckrc'
+      - 'LICENSE'
+      - 'renovate.json'
       - '.github/workflows/**'
   workflow_dispatch:
 

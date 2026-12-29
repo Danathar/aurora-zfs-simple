@@ -22,7 +22,8 @@ name: Boot test
 on:
   # After build.yml finishes, not at a fixed time: a clock cannot know when a
   # slow or out-of-schedule build has promoted. build.yml runs weekly and on
-  # every push to main, so `:latest` is booted at least once a week. When the
+  # pushes to main that can change the image, so `:latest` is booted at least
+  # once a week. When the
   # build failed (akmod skew, say) `:latest` did not move, and this boots the
   # unchanged image again, which is still the one machines run.
   #
