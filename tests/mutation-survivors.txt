@@ -225,3 +225,34 @@
 .claude/hooks/gate-git-diff.sh	delete	local name named
 .claude/hooks/gate-git-diff.sh	delete	local at
 .claude/hooks/gate-git-diff.sh	delete	local reason
+#
+# The substitutions a call or a group is read past (#632). push_group appends to
+# group_resumes, as it does to group_starts above, before any line reads it.
+# closed_resume is read only at a `)`, just after pop_group ended the group on
+# top of the stack and so set it. argument_sub_end is read only in the plain
+# reading, which sets it to -1 when it starts. value_opens is set by index, read
+# with a :- default, and emptied when the plain reading starts.
+.claude/hooks/gate-git-diff.sh	delete	group_resumes=() # group_command to restore after it: non-zero only for a redirection's `<(`
+.claude/hooks/gate-git-diff.sh	delete	closed_resume=0  # that, for the group pop_group ended
+.claude/hooks/gate-git-diff.sh	delete	argument_sub_end=-1 # the entry that closed the last substitution among arguments
+.claude/hooks/gate-git-diff.sh	delete	value_opens=()   # per entry that closed a substitution: the entry that opened it
+#
+# substitution_end's only caller reads sub_close and not the status, and the
+# hook runs without `set -e`.
+.claude/hooks/gate-git-diff.sh	return 0	')' | '$)') ((--depth)) || return 0 ;;
+#
+# opens_a_value is asked only about separators. For one that is neither `$(` nor
+# `(`, the lines after this one say no as well: array_opens is set only at a
+# `(`, and the split puts a `(` straight after every `<(` and `>(` word, so no
+# other separator has one of those in front of it.
+.claude/hooks/gate-git-diff.sh	delete	[[ "${words[$1]}" == '(' ]] || return 1
+#
+# This arm is the no-op `:` already, so the edit writes the same line again.
+.claude/hooks/gate-git-diff.sh	delete	:
+#
+# late_writes and late_reads are read only when a `}` ends a `?{` group, which
+# only the plain reading opens. There every `}` that can end a group has
+# late_closer set: the one exception, a `}` straight after a substitution among
+# arguments, stands where no reserved word is read. So the next line has always
+# set both before they are read.
+.claude/hooks/gate-git-diff.sh	delete	late_writes=0 late_reads=0
