@@ -4810,6 +4810,79 @@ corpus_row refuse "4 name: an unquoted body's substitution past text apostrophes
 corpus_row refuse "4 name: an unterminated body's substitution past text apostrophes" \
     $'cat <<EOF\necho it\'s\nx $(git diff --src-prefix=\'x|\' /dev/null .env >&2)\nit\'s\n'
 
+# Code that runs later than it is written sees what is changed below it: a
+# function's body where it is called, a trap's action when it fires, a loop's
+# body on its next pass.
+corpus_row refuse "5 later: cd between a function and its call" \
+    "f() { git diff -- a .env; }; cd /tmp; f"
+corpus_row refuse "5 later: pushd between a function and its call" \
+    "f() { git diff -- a .env; }; pushd /tmp; f"
+corpus_row refuse "5 later: cd and the call in one subshell" \
+    "f() { git diff -- a .env; }; (cd /tmp; f)"
+corpus_row refuse "5 later: cd before a call that calls the function" \
+    "f() { g; }; g() { git diff -- a .env; }; cd /tmp; f"
+corpus_row refuse "5 later: cd before a call of a child-shell function" \
+    "f() { bash -c 'git diff -- a .env'; }; cd /tmp; f"
+corpus_row refuse "5 later: cd after a trap" \
+    "trap 'git diff -- a .env' EXIT; cd /tmp"
+corpus_row refuse "5 later: cd after a trap that calls a function" \
+    "f() { git diff -- a .env; }; trap f EXIT; cd /tmp"
+corpus_row refuse "5 later: export after a trap" \
+    "trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=/tmp/prog"
+corpus_row refuse "5 later: an assignment on a call a trap can fire in" \
+    "trap 'git diff HEAD' EXIT; f() { exit; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
+corpus_row refuse "5 later: an assignment on an exit that fires a trap" \
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=/tmp/prog exit"
+corpus_row refuse "5 later: cd at the end of a for loop" \
+    "for i in 1 2; do git diff -- a .env; cd /tmp; done"
+corpus_row refuse "5 later: cd at the end of a while loop" \
+    "while read -r x; do git diff -- a .env; cd /tmp; done"
+corpus_row refuse "5 later: cd at the end of an until loop" \
+    "until false; do git diff -- a .env; cd /tmp; done"
+corpus_row refuse "5 later: cd at the end of a loop inside a subshell" \
+    "(for i in 1 2; do git diff -- a .env; cd /tmp; done)"
+corpus_row refuse "5 later: cd in a loop that calls a function" \
+    "f() { git diff -- a .env; }; for i in 1 2; do f; cd /tmp; done"
+corpus_row refuse "5 later: cd in a loop that runs a child shell" \
+    "for i in 1 2; do bash -c 'git diff -- a .env'; cd /tmp; done"
+corpus_row refuse "5 later: export at the end of a loop" \
+    "for i in 1 2; do git diff HEAD~1 HEAD; export GIT_EXTERNAL_DIFF=/tmp/prog; done"
+# What the change cannot reach, or cannot harm, still runs.
+corpus_row allow "5 later: cd after the only call" \
+    "f() { git diff HEAD; }; f; cd /tmp"
+corpus_row allow "5 later: cd in a subshell that ends before the call" \
+    "f() { git diff HEAD; }; (cd tests && ls); f"
+corpus_row allow "5 later: cd into a subfolder before the function" \
+    "cd tests; f() { git log -1; }; f"
+corpus_row allow "5 later: cd before a call of a harmless function" \
+    "f() { echo hi; }; git log -1; cd /tmp; f"
+corpus_row allow "5 later: cd after a harmless trap" \
+    "trap 'echo bye' EXIT; git log -1; cd /tmp"
+corpus_row allow "5 later: cd after a trap whose command reads no folder" \
+    "trap 'podman ps' EXIT; cd /tmp"
+corpus_row allow "5 later: cd after a loop" \
+    "for i in 1 2; do git log -1; done; cd /tmp"
+corpus_row allow "5 later: cd in a subshell inside a loop" \
+    "for i in 1 2; do git log -1; (cd tests && ls); done"
+corpus_row allow "5 later: cd in a loop with nothing checked" \
+    "git log -1; for i in 1 2; do ls; cd /tmp; done"
+corpus_row allow "5 later: export after a loop" \
+    "for i in 1 2; do git log -1; done; export FOO=1"
+corpus_row allow "5 later: export in a loop that only names git" \
+    "for i in 1 2; do echo git; export FOO=1; done"
+corpus_row allow "5 later: cd and export in a loop that only names git" \
+    "for i in 1 2; do echo git; cd /tmp; export FOO=1; done"
+corpus_row allow "5 later: cd in a loop after a loop that runs git" \
+    "for i in 1 2; do git log -1; done; for i in 1 2; do ls; cd tests; done"
+corpus_row allow "5 later: cd at the end of a group that is no loop" \
+    "{ git log -1; cd /tmp; }"
+corpus_row allow "5 later: export after a trap that only names git" \
+    "trap 'echo git' EXIT; export FOO=1"
+corpus_row allow "5 later: an assignment on a program, with a trap" \
+    "trap 'git log -1' EXIT; FOO=1 echo hi"
+corpus_row allow "5 later: an assignment on a call, with a harmless trap" \
+    "trap 'echo bye' EXIT; f() { echo hi; }; git log -1; FOO=1 f"
+
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
 corpus_refused=0
@@ -5394,6 +5467,13 @@ mutation "matching an extglob word in a string as a pattern" \
 mutation "reading a shell string with its backslash-newline pairs joined" \
     '    mentions_gated_command "${1//$'"'"'\\\n'"'"'/}" && return 0' ':' \
     $'bash -c \'gi\\\nt diff /dev/null ./.env\''
+
+mutation "reading code that runs later as after a cd" \
+    "((later_dir)) && later_read 'cd / && '" ':' \
+    "f() { git diff -- a .env; }; cd /tmp; f"
+mutation "reading code that runs later as after an export" \
+    "((later_env)) && later_read 'export exported; '" ':' \
+    "trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=/tmp/prog"
 
 HOOK_SRC="$(cat "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh")"
 MUTANT="${WORK}/gate-mutant.sh"

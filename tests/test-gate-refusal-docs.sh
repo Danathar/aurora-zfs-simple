@@ -135,6 +135,7 @@ an extglob pattern standing in for a path.|a quoted (`'@(x)'`)|shellcheck '@(x)'
 an extglob pattern standing in for a path.|or escaped (`\@(x)`)|shellcheck \@(x)
 a gated command behind a program the gate does not step over.|`setarch x86_64 git diff HEAD` is unaffected|setarch x86_64 git diff HEAD
 taking git's settings environment away.|(`unset FOO`) is unaffected|unset FOO
+code that runs later than it is written.|`for i in 1 2; do git log -1; done; cd /tmp`|for i in 1 2; do git log -1; done; cd /tmp
 text handed to a shell.|`printf 'git log -1\n'|printf 'git log -1\n' | sh
 EOF
 )"
@@ -142,7 +143,7 @@ EOF
 # Messages the hook defines that no bullet describes today. The list is
 # "worth knowing", not exhaustive; naming them here makes leaving one out a
 # decision rather than an accident.
-NOT_LISTED="BASH_ECHO_MSG CMD_MSG EXEC_STDOUT_MSG EXEC_TRAP_EXPANSION_MSG EXPAND_MSG EXPORT_ENV_MSG EXTGLOB_SUBST_MSG GATED_HEREDOC_MSG GATED_REDIRECT_MSG GATED_SUBST_MSG GIT_GLOB_MSG GROUPED_REDIRECT_MSG QUOTED_SUBST_MSG REDIRECT_MSG SHELLCHECK_OPTS_MSG SKOPEO_CONFIG_MSG UNLISTED_PROGRAM_MSG WRAPPER_PATH_MSG XARGS_MSG"
+NOT_LISTED="BASH_ECHO_MSG CMD_MSG EXEC_STDOUT_MSG EXEC_TRAP_EXPANSION_MSG EXPAND_MSG EXPORT_ENV_MSG EXTGLOB_SUBST_MSG GATED_HEREDOC_MSG GATED_REDIRECT_MSG GATED_SUBST_MSG GIT_GLOB_MSG GROUPED_REDIRECT_MSG LATER_MSG QUOTED_SUBST_MSG REDIRECT_MSG SHELLCHECK_OPTS_MSG SKOPEO_CONFIG_MSG UNLISTED_PROGRAM_MSG WRAPPER_PATH_MSG XARGS_MSG"
 
 # --- helpers -----------------------------------------------------------------
 

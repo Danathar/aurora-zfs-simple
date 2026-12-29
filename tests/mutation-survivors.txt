@@ -216,3 +216,12 @@
 .claude/hooks/gate-git-diff.sh	delete	joined=()  # the words of the whole command, around anything nested in it
 .claude/hooks/gate-git-diff.sh	delete	around=() # the same, but a subshell, a `NAME()` or a case pattern parts it
 .claude/hooks/gate-git-diff.sh	delete	around_enclosing=()
+#
+# The `local` lines of the helpers that read code that runs later. Each name is
+# assigned before it is read, in the helper and in every caller: a `for` loop
+# over a list sets `at` or `name` again at its next pass, whatever a helper left
+# in it, and no line after the helpers reads what they leave in `named` or
+# `reason`.
+.claude/hooks/gate-git-diff.sh	delete	local name named
+.claude/hooks/gate-git-diff.sh	delete	local at
+.claude/hooks/gate-git-diff.sh	delete	local reason

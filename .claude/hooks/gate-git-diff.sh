@@ -2468,6 +2468,7 @@ fn_body_end=()    # per entry that opened a group: the entry that closed it
 # The functions called after an export, or with an assignment before the call,
 # and every function they call: what their bodies run gets that environment.
 fn_late=' '
+assigned_calls=() # the names called with an assignment before them
 
 push_group() {
   group_kinds+=("$1")
@@ -2804,6 +2805,7 @@ for ((idx = 0; ; idx++)); do
         [[ "${kinds[k]}" == word && "${raw_words[k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] &&
           call_assigned=1
       done
+      ((call_assigned)) && assigned_calls+=("${words[idx]}")
       # A body that hands git to another program (`bash -c 'git diff'`) does
       # not set call_writes, so it is noted here for unlisted_program_refusal.
       ((call_assigned || (export_idx >= 0 && idx > export_idx))) && fn_late+="${call_seen}"
@@ -4981,5 +4983,119 @@ for text in "${outer_commands[@]}" "${setting_commands[@]}"; do
   read -r -a current <<<"${text}"
   ((${#current[@]})) && unlisted_program_refusal "${current[@]}"
 done
+
+# Code that runs later than it is written. A function's body runs where it is
+# called, a trap's action when the trap fires, and a loop's body once more after
+# its own end, so each sees a `cd` or an export written below it: `trap 'git diff
+# -- a .env' EXIT; cd /tmp` prints /tmp/.env, and a loop that runs `git diff` and
+# then exports GIT_EXTERNAL_DIFF runs that program on its second pass. The scans
+# above read left to right and hold a command only to what stands before it. So
+# when such code names a gated command and a change can reach it, the whole string
+# is read once more with the change made first, and refused when that is. A string
+# that already starts that way has nothing left to learn from it, which also ends
+# the readings.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+LATER_MSG='blocked: a function body, the action of a trap or the body of a loop in this string runs git or an allow-listed command after a change written below it, so the change reaches that command: `f() { git diff -- a .env; }; cd /tmp; f` runs git in /tmp. Make the change in a separate command, or run the checked command on its own. Read with the change made first, the string is refused:'
+
+# Whether the text $1 names a gated command, or a function of this string whose
+# body, or a function it calls, names one. A program that is handed git (`bash -c
+# 'git diff'`) counts, which `fn_writes` does not record.
+later_runs_checked() {
+  local name named
+  mentions_gated_command "$1" && return 0
+  read -ra named <<<"${1//[$' \t\n;&|<>()\'\"`']/ }"
+  for name in "${named[@]}"; do
+    later_call_runs_checked "${name}" ${#words[@]} && return 0
+  done
+  return 1
+}
+
+# Whether a call of $1 runs such a body, one that opens before the entry $2.
+later_call_runs_checked() {
+  local at
+  call_runs "$1"
+  for at in "${!fn_body_names[@]}"; do
+    [[ -n "${fn_body_names[at]}" && "${call_seen}" == *" ${fn_body_names[at]} "* ]] || continue
+    ((at < $2)) || continue
+    later_text "${at}"
+    mentions_gated_command "${later_words}" && return 0
+  done
+  return 1
+}
+
+# The words of the group that the entry $1 opened, as typed, into `later_words`.
+later_text() {
+  local at
+  later_words=''
+  for ((at = $1 + 1; at < ${fn_body_end[$1]:-${#words[@]}}; at++)); do
+    [[ "${kinds[at]}" == sep ]] || later_words+="${raw_words[at]} "
+  done
+}
+
+# Whether a change made at the entry $1 holds at the entry $2: not when a
+# subshell or a substitution around the change ends before it.
+later_change_reaches() {
+  local at
+  for at in "${!fn_body_end[@]}"; do
+    [[ "${kinds[at]}" == sep ]] || continue
+    ((at < $1 && $1 < fn_body_end[at])) || continue
+    ((at < $2 && $2 < fn_body_end[at])) || return 1
+  done
+}
+
+later_read() {
+  local reason
+  reason="$(jq -nc --arg c "$1${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    refuse "${LATER_MSG} ${reason:-the reading failed}"
+}
+
+later_moves=("${!moves_dir[@]}")
+[[ "${command_string}" =~ ^('export exported; ')?'cd / && ' ]] && later_moves=()
+later_export=${export_idx}
+[[ "${command_string}" == 'export exported; '* ]] && later_export=-1
+later_dir=0 # 1 when a directory change reaches code that runs later
+later_env=0 # 1 when an export does
+if ((${#later_moves[@]} || later_export >= 0 || ${#assigned_calls[@]})); then
+  for idx in "${!command_names[@]}"; do
+    # A trap's action. When it fires is not read, so a change anywhere counts.
+    if [[ "${words[idx]}" == trap ]]; then
+      for ((k = idx + 1; k < ${#words[@]}; k++)); do
+        [[ "${kinds[k]}" == sep ]] && break
+        later_runs_checked "${words[k]}" || continue
+        ((${#later_moves[@]})) && later_dir=1
+        ((later_export >= 0)) && later_env=1
+        # An assignment on a call is still in place when the trap fires inside it.
+        for name in "${assigned_calls[@]}"; do
+          case "${name}" in
+          eval | exit | source | . | mapfile | readarray) refuse "${GATED_ENV_MSG}" ;;
+          *) ;;
+          esac
+          [[ " ${fn_body_names[*]} " == *" ${name} "* ]] && refuse "${GATED_ENV_MSG}"
+        done
+      done
+    fi
+    # A call of a function after a directory change that its body stands before.
+    # An export before a call is read by the scans above.
+    for move in "${later_moves[@]}"; do
+      ((move < idx)) && later_change_reaches "${move}" "${idx}" &&
+        later_call_runs_checked "${words[idx]}" "${move}" && later_dir=1
+    done
+  done
+  # A loop. Only a change inside it reaches the next pass from below.
+  for idx in "${!fn_body_names[@]}"; do
+    [[ "${kinds[idx]}" == word && "${words[idx]}" == @(for|select|while|until) ]] || continue
+    later_text "${idx}"
+    later_runs_checked "${later_words}" || continue
+    end=${fn_body_end[idx]:-${#words[@]}}
+    for move in "${later_moves[@]}"; do
+      ((idx < move && move < end)) && later_change_reaches "${move}" "${idx}" && later_dir=1
+    done
+    ((idx < later_export && later_export < end)) && later_env=1
+  done
+fi
+((later_dir)) && later_read 'cd / && '
+((later_env)) && later_read 'export exported; '
 
 exit 0
