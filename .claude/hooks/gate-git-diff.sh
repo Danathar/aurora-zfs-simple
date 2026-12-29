@@ -2538,6 +2538,36 @@ opens_a_value() {
   (($1 > 0)) && [[ "${raw_words[$1 - 1]}" == '<(' || "${raw_words[$1 - 1]}" == '>(' ]]
 }
 
+# Sets `run_name` to the command named at entry $1, past `command`, `builtin`
+# and their options, and `run_callbacks` to the words of a `mapfile -C` or
+# `readarray -C` callback, which bash runs as a command of this shell.
+read_run_name() {
+  local k word takes=0 more
+  run_name="${words[$1]}"
+  run_callbacks=()
+  for ((k = $1 + 1; k < ${#words[@]}; k++)); do
+    [[ "${kinds[k]}" == sep ]] && break
+    [[ "${kinds[k]}" == word ]] || continue
+    word="${words[k]}"
+    case "${run_name}" in
+    command | builtin) [[ "${word}" == -* ]] || run_name="${word}" ;;
+    mapfile | readarray)
+      if ((! takes)); then
+        # -t is the one option with no value, so only it can stand before C.
+        [[ "${word}" =~ ^-t*C(.*)$ ]] || continue
+        word="${BASH_REMATCH[1]}"
+        takes=1
+        [[ -n "${word}" ]] || continue
+      fi
+      takes=0
+      read -ra more <<<"${word//[$' \t\n;&|<>()\'\"`']/ }"
+      run_callbacks+=("${more[@]}")
+      ;;
+    *) break ;;
+    esac
+  done
+}
+
 # Sets call_writes and call_reads for a call of the name $1: 1 when the body
 # of a function by that name, or of any function it calls, ran git or a gated
 # prefix, and ran git. Bash looks a function's name up when the call runs, so
@@ -2910,8 +2940,6 @@ for ((idx = 0; ; idx++)); do
       for ((g = 0; g < ${#group_kinds[@]}; g++)); do
         fn_body_calls[group_starts[g]]+=" ${words[idx]} "
       done
-      # A call of a function whose body ran git or a gated prefix (#605).
-      call_runs "${words[idx]}"
       # `NAME=value f` puts the assignment in the environment of every command
       # the body runs, as an earlier export does.
       call_assigned=0
@@ -2920,7 +2948,23 @@ for ((idx = 0; ; idx++)); do
         [[ "${kinds[k]}" == word && "${raw_words[k]}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]] &&
           call_assigned=1
       done
-      ((call_assigned)) && assigned_calls+=("${words[idx]}")
+      read_run_name "${idx}"
+      ((call_assigned)) && assigned_calls+=("${run_name}")
+      # A callback is a call too: its names are followed as the command's is.
+      callback_writes=0 callback_reads=0
+      for name in "${run_callbacks[@]}"; do
+        for ((g = 0; g < ${#group_kinds[@]}; g++)); do
+          fn_body_calls[group_starts[g]]+=" ${name} "
+        done
+        call_runs "${name}"
+        ((call_assigned || (export_idx >= 0 && idx > export_idx))) && fn_late+="${call_seen}"
+        ((call_writes)) && callback_writes=1
+        ((call_reads)) && callback_reads=1
+      done
+      # A call of a function whose body ran git or a gated prefix (#605).
+      call_runs "${words[idx]}"
+      ((callback_writes)) && call_writes=1
+      ((callback_reads)) && call_reads=1
       # A body that hands git to another program (`bash -c 'git diff'`) does
       # not set call_writes, so it is noted here for unlisted_program_refusal.
       ((call_assigned || (export_idx >= 0 && idx > export_idx))) && fn_late+="${call_seen}"
@@ -5117,12 +5161,14 @@ done
 # then exports GIT_EXTERNAL_DIFF runs that program on its second pass. The scans
 # above read left to right and hold a command only to what stands before it. So
 # when such code names a gated command and a change can reach it, the whole string
-# is read once more with the change made first, and refused when that is. A string
+# is read once more with the change made first, and refused when that is. That
+# reading takes the whole string, so it also refuses a checked command that ran
+# once before the change (`git log -1; f() { podman ps; }; cd /tmp; f`). A string
 # that already starts that way has nothing left to learn from it, which also ends
 # the readings.
 #
 # shellcheck disable=SC2016 # the backticks quote command spellings for the reader
-LATER_MSG='blocked: a function body, the action of a trap or the body of a loop in this string runs git or an allow-listed command after a change written below it, so the change reaches that command: `f() { git diff -- a .env; }; cd /tmp; f` runs git in /tmp. Make the change in a separate command, or run the checked command on its own. Read with the change made first, the string is refused:'
+LATER_MSG='blocked: a function body, the action of a trap or the body of a loop in this string runs git or an allow-listed command after a change written below it, so the change reaches that command: `f() { git diff -- a .env; }; cd /tmp; f` runs git in /tmp. Make the change in a separate command, or run the checked command on its own. The whole string is read again, so a checked command that ran before the change is refused too. Read with the change made first, the string is refused:'
 
 # Whether the text $1 names a gated command, or a function of this string whose
 # body, or a function it calls, names one. A program that is handed git (`bash -c
@@ -5204,9 +5250,12 @@ if ((${#later_moves[@]} || later_export >= 0 || ${#assigned_calls[@]})); then
     fi
     # A call of a function after a directory change that its body stands before.
     # An export before a call is read by the scans above.
+    read_run_name "${idx}"
     for move in "${later_moves[@]}"; do
-      ((move < idx)) && later_change_reaches "${move}" "${idx}" &&
-        later_call_runs_checked "${words[idx]}" "${move}" && later_dir=1
+      ((move < idx)) && later_change_reaches "${move}" "${idx}" || continue
+      for name in "${words[idx]}" "${run_callbacks[@]}"; do
+        later_call_runs_checked "${name}" "${move}" && later_dir=1
+      done
     done
   done
   # A loop. Only a change inside it reaches the next pass from below.

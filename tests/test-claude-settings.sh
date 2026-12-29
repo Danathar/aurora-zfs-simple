@@ -4978,6 +4978,58 @@ corpus_row refuse "5 later: an assignment on a call a trap can fire in" \
     "trap 'git diff HEAD' EXIT; f() { exit; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
 corpus_row refuse "5 later: an assignment on an exit that fires a trap" \
     "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=/tmp/prog exit"
+for later_wrap in command builtin "command -p builtin"; do
+    corpus_row refuse "5 later: an assignment on ${later_wrap} exit that fires a trap" \
+        "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=/tmp/prog ${later_wrap} exit"
+done
+corpus_row refuse "5 later: an assignment on command eval a trap can fire in" \
+    "trap 'git diff HEAD' DEBUG; GIT_EXTERNAL_DIFF=/tmp/prog command eval :"
+corpus_row refuse "5 later: cd before a mapfile callback" \
+    "f() { git diff -- a .env; }; cd /tmp; mapfile -C f -c 1"
+corpus_row refuse "5 later: cd before a joined readarray callback" \
+    "f() { git diff -- a .env; }; cd /tmp; readarray -tCf -c 1"
+corpus_row refuse "5 later: cd before a function with a callback" \
+    "f() { git diff -- a .env; }; g() { mapfile -C f -c 1; }; cd /tmp; g"
+corpus_row refuse "5 later: export before a mapfile callback" \
+    "f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=/tmp/prog; mapfile -C f -c 1 < a"
+corpus_row refuse "5 later: export before a function with a callback" \
+    "f() { git diff HEAD; }; g() { mapfile -C f -c 1 < a; }; export GIT_EXTERNAL_DIFF=/tmp/prog; g"
+corpus_row refuse "5 later: an assignment on a mapfile callback" \
+    "f() { git diff HEAD; }; GIT_EXTERNAL_DIFF=/tmp/prog mapfile -C f -c 1 < a"
+corpus_row refuse "5 later: an assignment on a builtin mapfile callback" \
+    "f() { git diff HEAD; }; GIT_EXTERNAL_DIFF=/tmp/prog builtin mapfile -C 'f x' -c 1 < a"
+corpus_row refuse "5 later: a command run before the cd is read with it" \
+    "git log -1; f() { podman ps; }; cd /tmp; f"
+corpus_row allow "5 later: a harmless mapfile callback after a cd" \
+    "f() { echo hi; }; git log -1; cd /tmp; mapfile -C f -c 1 < a"
+corpus_row allow "5 later: a mapfile callback with no change" \
+    "f() { git diff HEAD; }; mapfile -C f -c 1 < a"
+corpus_row allow "5 later: an assignment on command echo, with a trap" \
+    "trap 'git log -1' EXIT; FOO=1 command echo hi"
+corpus_row refuse "5 later: a callback function defined after its caller" \
+    "g() { mapfile -C f -c 1 < a; }; f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=/tmp/prog; g"
+corpus_row refuse "5 later: cd before a callback that is not the last command" \
+    "f() { git diff -- a .env; }; cd /tmp; mapfile -C f -c 1; echo done"
+corpus_row refuse "5 later: a redirection between -C and its callback" \
+    "f() { git diff HEAD; }; export GIT_EXTERNAL_DIFF=/tmp/prog; mapfile -C < a f -c 1"
+corpus_row refuse "5 later: export before a callback that runs a child shell" \
+    "f() { bash -c 'git diff HEAD'; }; export GIT_EXTERNAL_DIFF=/tmp/prog; mapfile -C f -c 1 < a"
+corpus_row refuse "5 later: an assignment on a callback that runs a child shell" \
+    "f() { bash -c 'git diff HEAD'; }; GIT_EXTERNAL_DIFF=/tmp/prog mapfile -C f -c 1 < a"
+corpus_row refuse "5 later: a mapfile callback's output written over a file" \
+    "f() { git diff HEAD; }; mapfile -C f -c 1 < a >.env"
+corpus_row refuse "5 later: a mapfile callback handed a denied file" \
+    "f() { git log --stdin; }; mapfile -C f -c 1 < .env"
+corpus_row allow "5 later: a callback with a child shell and no change" \
+    "f() { bash -c 'git log -1'; }; mapfile -C f -c 1 < a"
+corpus_row allow "5 later: a harmless callback after an export" \
+    "f() { echo hi; }; export FOO=1; mapfile -C f -c 1 < a"
+corpus_row allow "5 later: a command after a callback and an export" \
+    "f() { git diff HEAD; }; mapfile -C f -c 1 < a; export FOO=1; echo hi"
+corpus_row allow "5 later: -C of a command after mapfile" \
+    "f() { git diff HEAD; }; export FOO=1; mapfile -t x < a; echo -C f"
+corpus_row allow "5 later: an array named as a function after a callback" \
+    "f() { git diff HEAD; }; export FOO=1; mapfile -C echo -c 1 f < a"
 corpus_row refuse "5 later: cd at the end of a for loop" \
     "for i in 1 2; do git diff -- a .env; cd /tmp; done"
 corpus_row refuse "5 later: cd at the end of a while loop" \
