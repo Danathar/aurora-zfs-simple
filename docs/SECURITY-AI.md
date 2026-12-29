@@ -279,7 +279,8 @@ the command name alone would have looked fine:
   `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`, also through `eval f`. So is
   one in front of a child shell or another program that runs git:
   `GIT_EXTERNAL_DIFF=prog bash -c 'git diff'`, also when a value such as
-  `A=<(...)` or `A=(...)` stands between the two. After an export, a child shell
+  `A=<(...)`, `A=(...)` or `A=$(case ... esac)` stands between the two, and
+  also inside a `$(...)`. After an export, a child shell
   whose text names a function that runs git is refused as a call of it:
   `f() { git diff; }; export -f f; bash -c f`, also when the child shell stands
   in a function written before the export and called after it.
