@@ -3110,7 +3110,7 @@ corpus_row refuse "1 group: an output file before a substituted value and a call
 corpus_row refuse "1 group: an output file after a call with a substituted value" \
     "f() { git diff HEAD; }; X=<(echo) f >out.txt"
 corpus_row allow "1 group: a function's name after a substitution argument" \
-    "f() { git log -1; }; echo \$(date) f >out.txt"
+    "f() { shellcheck a.sh; }; echo \$(date) f >out.txt"
 corpus_row allow "1 group: a function's name after a process substitution argument" \
     "f() { git log -1; }; echo <(date) f >out.txt"
 corpus_row allow "1 env: an assignment inside an earlier subshell" \
@@ -3122,6 +3122,8 @@ corpus_row refuse "1 group: input after a body's end that follows a plain-text ]
     'f() { echo ]] }; git log --stdin; [[ a ]] } <.env; f'
 corpus_row refuse "1 group: the same on a group that is no function" \
     '{ echo ]] }; git diff HEAD; [[ a ]] } >out.txt'
+corpus_row refuse "1 group: the same when the [[ ]] holds a substitution" \
+    '{ echo ]] }; git diff HEAD; [[ -n $(x) ]] } >out.txt'
 corpus_row allow "1 group: a brace argument after a closed group" \
     '{ git log -1; }; echo } >out.txt'
 corpus_row allow "1 group: a brace argument after a closed group, reading" \

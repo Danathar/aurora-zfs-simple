@@ -2457,6 +2457,7 @@ group_writes=() # 1 once git or a gated prefix runs inside it
 group_reads=()  # 1 once git runs inside it
 group_resumes=() # 1 where it opened with the command's name still to come
 closed_resume=0  # that, for the group pop_group ended
+argument_sub_end=-1 # the entry that closed the last substitution among arguments
 case_states=()  # for a case: head before its `in`, pattern where a pattern stands, body in a clause
 closed_kind=''  # the group pop_group ended, and what ran inside it
 closed_writes=0
@@ -2514,6 +2515,7 @@ pop_group() {
 # its own command, nearest first. A `$(...)`, `<(...)` or array value among
 # them is stepped over whole: its separators end no command of this one, so
 # `NAME=value X=<(echo) f` still carries NAME to f (#632).
+# shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
 command_prefix() {
   local k depth=0
   call_prefix=()
@@ -2621,6 +2623,7 @@ for ((idx = 0; ; idx++)); do
     # names in `fn_body_names` are kept: each only adds a refusal further on.
     plain_reading=1
     group_kinds=() group_starts=() group_writes=() group_reads=() group_resumes=() case_states=()
+    argument_sub_end=-1
     fn_def_name='' fn_writes=' ' fn_reads=' ' fn_body_calls=() fn_body_end=()
     group_command=1 group_function=0 group_time=0 for_brace_pending=0
     idx=0
@@ -2660,8 +2663,10 @@ for ((idx = 0; ; idx++)); do
   # body has an empty name, which records nothing. Such a `}` may also be the
   # real end of an open group, so the redirections after it are held to what
   # the open groups ran: `{ git diff HEAD; [[ a ]] } >.env` (#632). At a `}`
-  # that does close a group, pop_group below replaces what is set here.
-  if ((plain_reading)) && [[ "${kinds[idx]}" == word && "${raw}" == '}' ]]; then
+  # that does close a group, pop_group below replaces what is set here. A `}`
+  # straight after a substitution among a command's arguments is one more
+  # argument (`{ git log -1; echo <(:) } >out; }`) and is passed over.
+  if ((plain_reading && argument_sub_end != idx - 1)) && [[ "${kinds[idx]}" == word && "${raw}" == '}' ]]; then
     closed_kind='}' closed_writes=0 closed_reads=0
     for ((g = 0; g < ${#group_kinds[@]}; g++)); do
       ((group_writes[g])) && fn_writes+="${fn_body_names[group_starts[g]]} " closed_writes=1
@@ -2707,7 +2712,10 @@ for ((idx = 0; ; idx++)); do
         group_command=2
       else
         group_command=0
-        pop_group '$' && group_command=${closed_resume}
+        if pop_group '$'; then
+          group_command=${closed_resume}
+          ((closed_resume)) || argument_sub_end=${idx}
+        fi
         closed_kind=''
       fi
       ;;
@@ -2721,6 +2729,7 @@ for ((idx = 0; ; idx++)); do
           # still to come (`X=$(date) f`); one among its arguments does not.
           closed_kind=''
           group_command=${closed_resume}
+          ((closed_resume)) || argument_sub_end=${idx}
         elif [[ "${closed_kind}" == '(' && "${#group_kinds[@]}" -gt 0 && "${group_kinds[-1]}" == for ]]; then
           # The `))` that ends a `for ((...))` header: the body, a `do` or a
           # `{` (optionally after a `;`), follows where a command name stands.
