@@ -421,6 +421,56 @@ for event in pull_request push; do
     done <<<"${ignored}"
 done
 
+# A push that builds publishes, so the push list has an error in each direction:
+# a pattern that covers a file the image is built from stops a real change from
+# shipping, and a missing one sends every machine a download with nothing new.
+
+# matches_pattern <path> <pattern>: GitHub's path filter for the forms used
+# here. `**/` is any number of directories, `**` anything, `*` stays in one.
+matches_pattern() {
+    local regex=${2//./\\.}
+    regex=${regex//'**/'/$'\001'}
+    regex=${regex//'**'/$'\002'}
+    regex=${regex//'*'/'[^/]*'}
+    regex=${regex//$'\001'/'(.*/)?'}
+    regex=${regex//$'\002'/'.*'}
+    [[ "$1" =~ ^${regex}$ ]]
+}
+
+push_ignored=$(event_paths "${BUILD_WF}" push paths-ignore)
+
+# push_builds <path>: 0 when a push changing only that path starts the build.
+push_builds() {
+    local pattern
+    while IFS= read -r pattern; do
+        [[ -n "${pattern}" ]] && matches_pattern "$1" "${pattern}" && return 1
+    done <<<"${push_ignored}"
+    return 0
+}
+
+mapfile -t image_inputs < <(cd "${REPO_ROOT}" && git ls-files Containerfile build_files cosign.pub .github/workflows/build.yml)
+if ((${#image_inputs[@]} < 4)); then
+    _fail "found the files the image is built from" "git ls-files listed: ${image_inputs[*]}"
+fi
+for path in "${image_inputs[@]}"; do
+    if push_builds "${path}"; then
+        _pass "a push changing ${path} builds the image"
+    else
+        _fail "a push changing ${path} builds the image" \
+            "a push paths-ignore pattern in build.yml covers it, so the change would not ship"
+    fi
+done
+
+for path in tests/test-readme.sh tests/lib/assert.sh .claude/hooks/gate-git-diff.sh .claude/settings.json \
+    AGENTS.md docs/quality.md renovate.json .github/auto-qa-tuning.json .shellcheckrc; do
+    if push_builds "${path}"; then
+        _fail "a push changing only ${path} publishes no image" \
+            "no push paths-ignore pattern in build.yml covers it"
+    else
+        _pass "a push changing only ${path} publishes no image"
+    fi
+done
+
 # --- 4. the filters that decide whether any of the above runs at all --------
 #
 # Every assertion above reasons about path filters, and none of them notices if

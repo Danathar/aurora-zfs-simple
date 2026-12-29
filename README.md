@@ -239,7 +239,7 @@ tests/                                    shell tests and Python/PyYAML workflow
 tests/e2e/                                manual end-to-end image build and rechunk check
 .github/workflows/build.yml               build and publish the container image
 .github/workflows/status-badges.yml       refresh the status badges on the `status` branch
-.github/workflows/coverage-gate.yml       run the suite on docs-only changes build.yml ignores
+.github/workflows/coverage-gate.yml       run the suite on the changes build.yml ignores
 .github/workflows/nightly-compliance.yml  re-check the published image's signature and tags
 .github/workflows/boot-test.yml           boot `:latest` in a VM after every build of main and check ZFS
 .github/workflows/auto-qa.yml             compare CI timeouts against observed durations
