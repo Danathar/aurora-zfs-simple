@@ -561,14 +561,36 @@ assert_status "with nothing recorded the edit is still caught: exit 0" 0 "$?"
 assert_contains "the run says that nothing is replayed" "${output}" "every edit runs its full test files"
 assert_full_runs "and the full test files caught it" 2 "${WORK_DIR}/replay-none"
 
-# A replay counts a changed exit status as caught, which is only true while the
-# tests check the status of every call.
-unchecked="$(awk '
-    /^[[:space:]]*run_pre / { if (call) print call; call = NR; next }
-    /PRE_STATUS/ { call = 0 }
-    END { if (call) print call }' "${SCRIPT_DIR}/test-claude-settings.sh")"
-check "tests/test-claude-settings.sh checks the exit status after every run_pre" \
-    "$([[ -z "${unchecked}" ]] && echo 0 || echo 1)" "no PRE_STATUS check after line(s) ${unchecked//$'\n'/, }"
+# A call whose exit status the tests do not check is not replayed: the edit
+# changes that status, and no test would notice.
+new_hook_fixture "${WORK_DIR}/replay-skip"
+sed -i 's/^if ((verdict)); then$/if [[ "${payload}" == *cosign.pub* ]]; then\n    verdict=3\nfi\n&/' \
+    "${WORK_DIR}/replay-skip/.claude/hooks/gate-git-diff.sh"
+cat >>"${WORK_DIR}/replay-skip/tests/test-claude-settings.sh" <<'TEST'
+printf '%s' '{"tool_input":{"command":"/usr/bin/git log -1 --output=cosign.pub"}}' |
+    bash "${root}/.claude/hooks/gate-git-diff.sh" >/dev/null 2>&1
+exit 0
+TEST
+commit_fixture "${WORK_DIR}/replay-skip"
+sed -i 's/^    verdict=3$/    verdict="3"/' "${WORK_DIR}/replay-skip/.claude/hooks/gate-git-diff.sh"
+output="$(run_hook_check "${WORK_DIR}/replay-skip")"
+assert_status "an edit only an unchecked exit status shows fails the run" 1 "$?"
+assert_contains "it is reported as a survivor" "${output}" "SURVIVED .claude/hooks/gate-git-diff.sh:14 [delete] :"
+
+# Every run_pre in the real test file is followed by a check of its exit status,
+# or its command is in REPLAY_SKIP.
+skip_table="$(sed -n '/^REPLAY_SKIP=(/,/^)/p' "${CHECK}")"
+unchecked=""
+while IFS= read -r call; do
+    command="${call#*pre_payload_for \"}"
+    command="${command%\")\"}"
+    [[ "${skip_table}" == *"    \"${command}\""* ]] || unchecked+="${call}; "
+done < <(awk '
+    /^[[:space:]]*run_pre / { if (call) print call; call = $0; next }
+    /PRE_STATUS/ { call = "" }
+    END { if (call) print call }' "${SCRIPT_DIR}/test-claude-settings.sh")
+check "every run_pre in tests/test-claude-settings.sh has its exit status checked, or is in REPLAY_SKIP" \
+    "$([[ -z "${unchecked}" ]] && echo 0 || echo 1)" "neither: ${unchecked}"
 
 # --- The table names real files, and the gate hook is a target ---------------
 # The fixture above cannot see the real table, so read it from the script: every

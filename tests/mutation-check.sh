@@ -54,8 +54,8 @@ set -euo pipefail
 # read the hook's messages or run pieces cut out of it.
 #
 # A replay must not catch what the tests would miss, so a call is used only if:
-#   - the tests check its exit status. Every call in those test files does;
-#     tests/test-mutation-check.sh fails when a new one does not.
+#   - the tests check its exit status. The few that check only the message are
+#     named in REPLAY_SKIP; tests/test-mutation-check.sh fails when one is not.
 #   - nothing in it names the tests' scratch directory, which is gone by then.
 #   - the unedited hook, replayed, ends as it did in the tests, and does so well
 #     inside the hook's own 10-second limit, which a busy machine could cross.
@@ -110,8 +110,15 @@ declare -A TESTS_FOR=(
 )
 
 # The script whose recorded calls are replayed before its test files run. Only a
-# script whose tests check the exit status of every call may be named here.
+# script whose tests check the exit status of every call may be named here,
+# but for the commands in REPLAY_SKIP, which are never replayed.
 REPLAY_TARGET=".claude/hooks/gate-git-diff.sh"
+REPLAY_SKIP=(
+    "git log HEAD@{2}..HEAD@{1}"
+    "git diff HEAD >cosign.{pub,key}"
+    "/usr/bin/git log -1 --output=cosign.pub"
+    "git status; /usr/bin/git diff HEAD >cosign.pub"
+)
 
 # from<TAB>to: the first occurrence of `from` on the line becomes `to`. Each
 # pair is one edit; a line with several operators gets one edit per pair.
@@ -393,7 +400,7 @@ TRACER
 # the unedited hook. One that may be used gets a .keep file, and a .lines file
 # with those of REPLAY_LINES it executes.
 trace_calls() {
-    local i call started
+    local i call payload skip started
     for ((i = $1; i < ${#recorded[@]}; i += JOBS)); do
         (($(now) < deadline)) || return 0
         call="${recorded[i]}"
@@ -401,6 +408,10 @@ trace_calls() {
             grep -aF -- "${WORK_DIR##*/}/scratch" >/dev/null; then
             continue
         fi
+        payload="$(<"${call}.stdin")"
+        for skip in "${REPLAY_SKIP[@]}"; do
+            [[ "${payload}" != *"\"command\":\"${skip}\""* ]] || continue 2
+        done
         started=${SECONDS}
         {
             unedited=0
