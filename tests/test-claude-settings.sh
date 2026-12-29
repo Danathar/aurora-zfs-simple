@@ -3705,6 +3705,9 @@ corpus_row refuse "1 paren: a subshell after a here-document holding an open sub
     $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=$(\nE\n(true) git diff'
 corpus_row refuse "1 paren: a ) after a here-document holding an open process substitution" \
     $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=<(\nE\n) git diff'
+# A here-document whose end is in doubt still leaves the command after it read.
+corpus_row refuse "1 paren: a denied write after a here-document whose end is in doubt" \
+    $'cat <<EOF\nx\nEOF) y\nEOF\ngit log --output=.env -1'
 # What is refused when the first `)` inside a `$(...)` is taken for its end stays
 # refused: the words after it may be names, and a setting outside reaches it.
 corpus_row refuse "1 paren: an expansion after arithmetic" \
