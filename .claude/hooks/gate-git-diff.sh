@@ -5252,7 +5252,8 @@ if ((${#later_moves[@]} || later_export >= 0 || ${#assigned_calls[@]})); then
     # An export before a call is read by the scans above.
     read_run_name "${idx}"
     for move in "${later_moves[@]}"; do
-      ((move < idx)) && later_change_reaches "${move}" "${idx}" || continue
+      ((move < idx)) || continue
+      later_change_reaches "${move}" "${idx}" || continue
       for name in "${words[idx]}" "${run_callbacks[@]}"; do
         later_call_runs_checked "${name}" "${move}" && later_dir=1
       done
