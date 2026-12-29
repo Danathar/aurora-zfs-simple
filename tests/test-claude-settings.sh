@@ -3195,6 +3195,46 @@ corpus_row allow "1 group: a brace argument after a closed group" \
     '{ git log -1; }; echo } >out.txt'
 corpus_row allow "1 group: a brace argument after a closed group, reading" \
     '{ git log -1; }; echo } <.env'
+# Rows for edits to the lines above that no row noticed (#632). A `$` after a
+# git word is refused on its own, so the rows with a `$(` after the function
+# use podman, or have the `$(` first.
+corpus_row refuse "1 group: an output file after a substitution with a quoted paren" \
+    "f() { git diff HEAD; }; f <(echo '(') >out.txt"
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: an output file after a command substitution, podman body" \
+    'f() { podman images; }; f $(echo) >out.txt'
+# Bash rejects this one. An array's parens are still no end of the call.
+corpus_row refuse "1 group: an output file after an array argument" \
+    'f() { git diff HEAD; }; f A=(x) >out.txt'
+corpus_row allow "1 group: a function defined again with an output file" \
+    'f() { git log -1; }; f () ( echo x ) >out.txt'
+corpus_row allow "1 group: a subshell with an output file after a closed group" \
+    '{ git log -1; }; (echo) >out.txt'
+# The first reading ends the case at its esac, and the plain reading does not,
+# so only the first one takes the last `)` for the end of a substitution. What
+# it noted there must not reach the plain reading.
+corpus_row allow "1 group: a function name as an argument after a case in a substitution" \
+    'f() { git log -1; }; >out.txt echo <(case x in x) [[ a ]] esac) f'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: output after a } that follows a subshell in a substitution" \
+    'echo $( { git diff HEAD; ( echo ]] } ) } >out.txt )'
+corpus_row refuse "1 group: output after a fi that follows a subshell" \
+    'if true; then echo ]] fi; git diff HEAD; (true) fi >out.txt'
+corpus_row allow "1 group: fi as an argument after a quoted paren" \
+    "{ git diff HEAD; echo ')' fi >out.txt; }"
+# Bash runs a command named `[[` in the next two, so nothing calls f. The first
+# reading takes the `then` as the reserved word, which only over-refuses.
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: an output file before a command substitution and a then" \
+    'f() { podman images; }; >out.txt [[ $(echo) ]] then f'
+corpus_row refuse "1 group: an output file before a process substitution and a then" \
+    'f() { git diff HEAD; }; >out.txt [[ <(echo) ]] then f'
+corpus_row allow "1 group: an inner group with an output file, after git in the outer one" \
+    '{ git log -1; { echo x; } >out.txt; }'
+corpus_row refuse "1 group: input on a brace group after a redirected command named {" \
+    '{ git log --stdin; < <(echo) {; } <.env'
+corpus_row refuse "1 group: eval of a plain-text ]] } and a call, after a redirection" \
+    "f() { git diff HEAD; }; < <(echo) eval 'echo ]] }; f' >out.txt"
 
 corpus_row allow "1 env: export after a child-shell function call" \
     "f() { bash -c 'git log -1'; }; f; export FOO=1"
