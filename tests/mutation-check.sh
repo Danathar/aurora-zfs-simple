@@ -478,6 +478,7 @@ prepare_replays() {
         LC_ALL=C grep -aF -f "${WORK_DIR}/added" "${WORK_DIR}/kept" | cut -f1
         cut -f1 "${WORK_DIR}/kept"
     } | awk '!seen[$0]++ { print $0 ".lines" }' >"${WORK_DIR}/ordered"
+    # shellcheck disable=SC2016 # $1 is awk's field, not a shell variable
     tr '\n' '\0' <"${WORK_DIR}/ordered" | xargs -0 awk '{ print $1 " " FILENAME }' >"${REPLAY_INDEX}" || return 1
     [[ -s "${REPLAY_INDEX}" ]]
 }
