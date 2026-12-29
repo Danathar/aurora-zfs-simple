@@ -368,7 +368,10 @@ the command name alone would have looked fine:
   `done` or `esac` that ends a group around git (`( git log --stdin ) < FILE`)
   is held to the same test, and an `exec < FILE` that hands the file to every
   later command of a string that runs git (`exec < FILE; git log --stdin`) is
-  refused outright. An output redirection after such a group, or on an `exec`
+  refused outright. A `}` after a plain-text `]]` may or may not end a group,
+  so a redirection there is checked too (`{ echo ]] }; git diff HEAD; [[ a ]]
+  } >out`), as is one after `fi`, `done` or `esac` there. An output redirection
+  after such a group, or on an `exec`
   in such a string, is refused as the same write on git itself is. The words
   given to `eval` are such a group too: `eval 'git log --stdin' < FILE`, and a
   redirection on a function that `eval` defines or calls, are held to the same

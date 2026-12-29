@@ -3095,6 +3095,151 @@ corpus_row refuse "1 env: an assignment on a call, a child shell in the body" \
     "f() { bash -c 'git diff'; }; GIT_EXTERNAL_DIFF=/tmp/prog f"
 corpus_row refuse "1 env: an assignment on a caller, behind time" \
     "f() ( setarch x86_64 git diff ); g() { f; }; X=1 time g"
+# A redirection after a body's real end, when a plain-text ]] } came first.
+corpus_row refuse "1 group: output after a body's end that follows a plain-text ]] }" \
+    'f() { echo ]] }; git diff HEAD; [[ a ]] } >out.txt; f'
+corpus_row refuse "1 group: input after a body's end that follows a plain-text ]] }" \
+    'f() { echo ]] }; git log --stdin; [[ a ]] } <.env; f'
+corpus_row refuse "1 group: the same on a group that is no function" \
+    '{ echo ]] }; git diff HEAD; [[ a ]] } >out.txt'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: the same when the [[ ]] holds a substitution" \
+    '{ echo ]] }; git diff HEAD; [[ -n $(x) ]] } >out.txt'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: output after a substituted assignment and a } argument" \
+    '{ X=$(date) }; git diff HEAD; } >cosign.pub'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 env: a call after a substituted assignment and a } argument" \
+    'f() { X=$(date) }; git diff HEAD; }; GIT_EXTERNAL_DIFF=/tmp/prog f'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: input on a call after a substituted assignment and a }" \
+    'f() { X=$(date) }; git log --stdin; }; f <.env'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: output after a substituted assignment and a fi argument" \
+    'if true; then X=$(date) fi; git diff HEAD; fi >out.txt'
+corpus_row refuse "1 group: output after an array assignment and a } argument" \
+    '{ A=(x) }; git diff HEAD; } >out.txt'
+corpus_row refuse "1 group: output after a plain assignment and a } argument" \
+    '{ X=a }; git diff HEAD; } >out.txt'
+corpus_row refuse "1 group: output after two assignments and a } argument" \
+    '{ X=a Y=b }; git diff HEAD; } >out.txt'
+corpus_row refuse "1 group: output after a redirection and a } command name" \
+    '{ >x }; git diff HEAD; } >out.txt'
+corpus_row refuse "1 group: output after a fi that follows a plain-text ]] fi" \
+    'if true; then echo ]] fi; git diff HEAD; [[ a ]] fi >out.txt'
+corpus_row refuse "1 group: output after a done that follows a plain-text ]] done" \
+    'while true; do echo ]] done; git diff HEAD; [[ a ]] done >out.txt'
+corpus_row refuse "1 group: output after an esac that follows a plain-text ]] esac" \
+    'case x in x) echo ]] esac; git diff HEAD; [[ a ]] esac >out.txt'
+corpus_row allow "1 group: done as an argument with a redirection" \
+    '{ git diff HEAD; echo done >out.txt; }'
+corpus_row refuse "1 group: a call after a process substitution read" \
+    'f() { git diff HEAD; }; < <(echo) f >out.txt'
+corpus_row refuse "1 group: an output file before a process substitution read" \
+    'f() { git diff HEAD; }; >out.txt < <(echo) f'
+corpus_row refuse "1 group: a call after a process substitution write" \
+    'f() { git diff HEAD; }; 2> >(cat) f >out.txt'
+corpus_row refuse "1 group: an output file after a process substitution argument" \
+    'f() { git diff HEAD; }; f <(echo) >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named case" \
+    'f() { git diff HEAD; }; < <(echo) case; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named function" \
+    'f() { git diff HEAD; }; < <(echo) function; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named if" \
+    'f() { git diff HEAD; }; < <(echo) if; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named while" \
+    'f() { git diff HEAD; }; < <(echo) while; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named until" \
+    'f() { git diff HEAD; }; < <(echo) until; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named for" \
+    'f() { git diff HEAD; }; < <(echo) for; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named select" \
+    'f() { git diff HEAD; }; < <(echo) select; f >out.txt'
+corpus_row refuse "1 group: a call after a redirection and a command named coproc" \
+    'f() { git diff HEAD; }; < <(echo) coproc; f >out.txt'
+corpus_row refuse "1 group: input on a call after a command named case" \
+    'f() { git log --stdin; }; < <(echo) case; f <.env'
+corpus_row refuse "1 group: an environment prefix after a command named case" \
+    'f() { git diff; }; < <(echo) case; GIT_EXTERNAL_DIFF=/tmp/prog f'
+corpus_row refuse "1 group: a call after an assignment and a command named case" \
+    'f() { git diff HEAD; }; X=a case; f >out.txt'
+corpus_row refuse "1 group: a fi after a redirected command named case" \
+    'if true; then < <(echo) case; git diff HEAD; fi >out.txt'
+corpus_row refuse "1 group: a subshell after a redirected command named {" \
+    '( < <(echo) {; git diff HEAD ) >out.txt'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: a substitution after a redirected command named {" \
+    '$( < <(echo) {; git diff HEAD ) >out.txt'
+corpus_row refuse "1 group: a brace group after a redirected command named {" \
+    '{ git diff HEAD; < <(echo) {; } >out.txt'
+corpus_row refuse "1 group: eval after a redirected process substitution" \
+    'f() { git diff HEAD; }; < <(echo) eval f >out.txt'
+corpus_row refuse "1 group: eval after a command named case" \
+    'f() { git diff HEAD; }; < <(echo) case; < <(echo) eval f >out.txt'
+corpus_row refuse "1 group: a done argument after a written process substitution in a for" \
+    'for i in 1; do echo 2> >(cat) done; git diff HEAD; done >out.txt'
+corpus_row refuse "1 group: a done argument after a read process substitution in a for" \
+    'for i in 1; do echo < <(:) done; git diff HEAD; done >out.txt'
+corpus_row refuse "1 group: input on a for around a process substitution and done" \
+    'for i in 1; do echo < <(:) done; git log --stdin; done <.env'
+corpus_row refuse "1 group: a done argument after an empty process substitution in a for" \
+    'for i in 1; do echo < <() done; git diff HEAD; done >out.txt'
+corpus_row allow "1 group: a for around a process substitution with no redirection" \
+    'for i in 1; do echo < <(:) done; git diff HEAD; done'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: an output file after a command substitution argument" \
+    'f() { git diff HEAD; }; f $(echo) >out.txt'
+corpus_row allow "1 group: a function name after a redirected argument substitution" \
+    'f() { git log -1; }; echo > >(cat) f'
+corpus_row allow "1 group: a brace argument after a closed group" \
+    '{ git log -1; }; echo } >out.txt'
+corpus_row allow "1 group: a brace argument after a closed group, reading" \
+    '{ git log -1; }; echo } <.env'
+# Rows for edits to the lines above that no row noticed (#632). A `$` after a
+# git word is refused on its own, so the rows with a `$(` after the function
+# use podman, or have the `$(` first.
+corpus_row refuse "1 group: an output file after a substitution with a quoted paren" \
+    "f() { git diff HEAD; }; f <(echo '(') >out.txt"
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: an output file after a command substitution, podman body" \
+    'f() { podman images; }; f $(echo) >out.txt'
+# Bash rejects this one. An array's parens are still no end of the call.
+corpus_row refuse "1 group: an output file after an array argument" \
+    'f() { git diff HEAD; }; f A=(x) >out.txt'
+corpus_row allow "1 group: a function defined again with an output file" \
+    'f() { git log -1; }; f () ( echo x ) >out.txt'
+corpus_row allow "1 group: a subshell with an output file after a closed group" \
+    '{ git log -1; }; (echo) >out.txt'
+# The first reading ends the case at its esac, and the plain reading does not,
+# so only the first one takes the last `)` for the end of a substitution. What
+# it noted there must not reach the plain reading.
+corpus_row allow "1 group: a function name as an argument after a case in a substitution" \
+    'f() { git log -1; }; >out.txt echo <(case x in x) [[ a ]] esac) f'
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: output after a } that follows a subshell in a substitution" \
+    'echo $( { git diff HEAD; ( echo ]] } ) } >out.txt )'
+corpus_row refuse "1 group: output after a fi that follows a subshell" \
+    'if true; then echo ]] fi; git diff HEAD; (true) fi >out.txt'
+corpus_row allow "1 group: fi as an argument after a quoted paren" \
+    "{ git diff HEAD; echo ')' fi >out.txt; }"
+# Bash runs a command named `[[` in the next two, so nothing calls f. The first
+# reading takes the `then` as the reserved word, which only over-refuses.
+# shellcheck disable=SC2016 # the substitution is text for the gate, not to expand
+corpus_row refuse "1 group: an output file before a command substitution and a then" \
+    'f() { podman images; }; >out.txt [[ $(echo) ]] then f'
+corpus_row refuse "1 group: an output file before a process substitution and a then" \
+    'f() { git diff HEAD; }; >out.txt [[ <(echo) ]] then f'
+corpus_row allow "1 group: an inner group with an output file, after git in the outer one" \
+    '{ git log -1; { echo x; } >out.txt; }'
+# If the closing `)` never takes the `{` off the stack, the hook runs until its
+# time limit and then refuses, so only an allow row can show that.
+corpus_row allow "1 group: a subshell after a redirected command named {, no output file" \
+    '( < <(echo) {; git log -1 )'
+corpus_row refuse "1 group: input on a brace group after a redirected command named {" \
+    '{ git log --stdin; < <(echo) {; } <.env'
+corpus_row refuse "1 group: eval of a plain-text ]] } and a call, after a redirection" \
+    "f() { git diff HEAD; }; < <(echo) eval 'echo ]] }; f' >out.txt"
+
 corpus_row allow "1 env: export after a child-shell function call" \
     "f() { bash -c 'git log -1'; }; f; export FOO=1"
 corpus_row allow "1 env: a child-shell body that is not called" \
