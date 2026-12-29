@@ -3631,6 +3631,115 @@ corpus_row allow "1 env: a process substitution before a command, then a functio
 corpus_row allow "1 env: an assignment-shaped argument, then a process substitution" \
     "f() { git log -1; }; f FOO=1 <(echo x) HEAD"
 
+# Inside a `$(...)` each `)` ends what it opened, so a setting there still reaches
+# the program after a `<(...)`, an array, a function's `()` or a case pattern (#634).
+corpus_row refuse "1 paren: a setting, then a process substitution before bash -c" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo x) bash -c 'git diff')"
+corpus_row refuse "1 paren: a setting, then an array before bash -c" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(x) bash -c 'git diff')"
+corpus_row refuse "1 paren: a setting, then a process substitution before git" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo x) git diff)"
+corpus_row refuse "1 paren: a setting, then an array before git" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(x) git diff)"
+corpus_row refuse "1 paren: a setting in a function's body" \
+    "echo \$(f() { GIT_EXTERNAL_DIFF=./p git diff; }; f)"
+corpus_row refuse "1 paren: an array whose values spell a case" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(case x in x) git diff)"
+corpus_row refuse "1 paren: the same, before a child shell" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=(case x in x) bash -c 'git diff')"
+corpus_row refuse "1 paren: a process substitution whose arguments spell a case" \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo do case in) git diff)"
+corpus_row refuse "1 paren: a setting in a case clause" \
+    "echo \$(case x in x) GIT_EXTERNAL_DIFF=./p git diff;; esac)"
+# The `)` of a case pattern ends no substitution around the case.
+corpus_row refuse "1 paren: a setting, then a case in a value" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case with an opening paren" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in (x) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case with two clauses" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in y) echo z;; x) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case whose clause falls through" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo y;& y) echo z;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case inside a case" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) case y in y) echo z;; esac;; x) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case on the output of a command" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case \$(echo x) in x) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case with esac as a pattern" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x|esac) echo y;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case with case as a pattern" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in case) echo y;; x) echo z;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a case that prints esac" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo esac;; y) echo z;; esac) bash -c 'git diff'"
+corpus_row refuse "1 paren: a command that prints case" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(echo case in) bash -c 'git diff'"
+corpus_row refuse "1 paren: an option before the word case" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(mkdir -p case) bash -c 'git diff'"
+corpus_row refuse "1 paren: a move, then git in a case clause of the same subshell" \
+    "(cd /tmp; case x in x) git diff -- a .env;; esac)"
+corpus_row refuse "1 paren: a move, then bash -n in a case clause of the same subshell" \
+    "(cd /tmp; case x in x) bash -n notes.sh;; esac)"
+corpus_row refuse "1 paren: a write on a call whose argument holds a case" \
+    "f() { git diff HEAD; }; f <(case x in x) echo y;; esac) >.env"
+# A `)` in a here-document's body ends no substitution around it, but one after a
+# delimiter that bash takes for the end of the body does.
+corpus_row refuse "1 paren: a numbered line in a here-document in a value" \
+    $'GIT_EXTERNAL_DIFF=$(cat <<EOF\n1) x\nEOF\n) git diff'
+corpus_row refuse "1 paren: a here-document ended by the closing paren" \
+    $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff'
+corpus_row refuse "1 paren: the same, with the delimiter again after it" \
+    $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff\nEOF\n'
+# Only a here-document body that surely ended hides its parens from the ones
+# outside it, and only until that body is over.
+corpus_row refuse "1 paren: a subshell, then a here-document ended by the closing paren" \
+    $'echo $(GIT_EXTERNAL_DIFF=./p A=$( (true); cat <<EOF\nEOF) git diff)\nEOF\ntrue'
+corpus_row refuse "1 paren: a subshell, then a here-document with no delimiter line" \
+    $'echo $(GIT_EXTERNAL_DIFF=./p A=$( (true); cat <<EOF\nx) git diff)'
+corpus_row refuse "1 paren: a second here-document whose delimiter closes a subshell" \
+    $'cat <<A\nA\necho $(GIT_EXTERNAL_DIFF=./p A=$( (cat <<E\nE)\nE\n) git diff)'
+# The optional `(` of a pattern leaves a clause, where a `case` can start.
+corpus_row refuse "1 paren: a case inside a clause whose pattern opens with a paren" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in (x) case y in y) :;; esac;; z) :;; esac) bash -c 'git diff'"
+# A `$(` or `<(` left open in a here-document's body leaves the two readings of
+# a later `)` apart, so both are made.
+corpus_row refuse "1 paren: a subshell after a here-document holding an open substitution" \
+    $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=$(\nE\n(true) git diff'
+corpus_row refuse "1 paren: a ) after a here-document holding an open process substitution" \
+    $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=<(\nE\n) git diff'
+# A here-document whose end is in doubt still leaves the command after it read.
+corpus_row refuse "1 paren: a denied write after a here-document whose end is in doubt" \
+    $'cat <<EOF\nx\nEOF) y\nEOF\ngit log --output=.env -1'
+# What is refused when the first `)` inside a `$(...)` is taken for its end stays
+# refused: the words after it may be names, and a setting outside reaches it.
+corpus_row refuse "1 paren: an expansion after arithmetic" \
+    "echo \$((1)) \$X"
+corpus_row refuse "1 paren: an expansion after a substitution that holds a subshell" \
+    "echo \$( (true) ) \$X"
+corpus_row refuse "1 paren: an expansion after a process substitution in a wrapper's setting" \
+    "env A=\$(cat <(x) foo \$X) true"
+corpus_row refuse "1 paren: a setting before a value whose function runs git" \
+    "FOO=1 x=\$(f() { git log -1; }; f)"
+corpus_row refuse "1 paren: a denied read before a process substitution holding a subshell" \
+    "<.env <((true)) git log -1"
+# The same shapes with nothing to refuse still run.
+corpus_row allow "1 paren: an ordinary case inside a substitution" \
+    "echo \$(case x in x) git log -1;; esac)"
+corpus_row allow "1 paren: an ordinary function inside a substitution" \
+    "echo \$(f() { git log -1; }; f)"
+corpus_row allow "1 paren: a harmless setting and a process substitution, then git" \
+    "echo \$(FOO=1 A=<(echo x) true; git log -1)"
+corpus_row allow "1 paren: a harmless setting and an array, then git" \
+    "echo \$(FOO=1 A=(x) true; git log -1)"
+corpus_row allow "1 paren: a move in a subshell in a case clause" \
+    "case x in x) (cd /tmp; ls);; esac; git diff -- x .env"
+corpus_row allow "1 paren: a move in a subshell after an opening pattern paren" \
+    "case x in (x) (cd /tmp; ls);; esac; git diff -- x .env"
+corpus_row allow "1 paren: a move inside a substitution that holds a case" \
+    "echo \$(cd /tmp; case x in (x) ls;; esac); git diff -- x .env"
+corpus_row allow "1 paren: arithmetic inside a substitution, then git" \
+    "echo \$((1 + 2)); git log -1"
+corpus_row allow "1 paren: an expansion after a substitution that follows a case" \
+    "case x in x) :;; esac; echo \$(date) \$X"
+
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \
     "echo 'git log -1'; echo ' --output=out' | sh"
@@ -4821,8 +4930,10 @@ corpus_row allow "5 option: a comment in eval's text and quoted lines after it" 
     $'eval \'echo hi # x\'; echo \'a\ncd /tmp; git log -1 #\''
 corpus_row allow "5 option: a write on unparseable eval text naming no gated command" \
     "eval 'echo hi; )' >out.txt; git log -1"
-# Inside a `$(...)` the hook takes any `)` for the one that ends it, so a `)` in
-# eval's text must not part what that text sets up from the git command after it.
+# A `)` in eval's text inside a `$(...)` must not part what that text sets up from
+# the git command after it, also where the hook takes it for the end of the `$(`.
+corpus_row refuse "5 option: eval cd after a ) in an expansion inside a substitution" \
+    "echo \$(eval 'x=\${y%)} cd /tmp'; git diff -- x .env)"
 corpus_row refuse "5 option: eval defines an exporting function inside a quoted substitution" \
     "echo \"\$(eval 'f() { export GIT_EXTERNAL_DIFF=/tmp/prog; }'; f; git diff HEAD)\""
 corpus_row refuse "5 option: eval defines a cd function inside a quoted substitution" \
@@ -5232,6 +5343,7 @@ command_takes_text() { printf "read %s\n" "$*"; shell_at=0; }
 name_assignments=()
 words=(a \` b \) c)
 kinds=(word sep word sep word)
+paren_opens=([3]=3) # the `)` closes a paren, so it is no case pattern'\''s
 current=left joined=left in_backtick=1 at=kept
 '"${TEXT_SHELL_BLOCK}"'
 printf "at=%s\n" "${at}"' 2>&1)"
@@ -5469,9 +5581,26 @@ mutation "a shell started with allexport on" \
 mutation "reading the first eval as the group it is" \
     '((!eval_group_read)) && [[ -n' '((eval_group_read)) && [[ -n' \
     "eval 'git diff HEAD' >.env"
+mutation "pairing a ) inside a substitution with a ( that is no substitution's" \
+    "open_paren # a subshell's, a function's or an array's" ':' \
+    "echo \$(f() { GIT_EXTERNAL_DIFF=./p git diff; }; f)"
 mutation "reading eval's text again when a ) in it ends the substitution early" \
     '&& eval_split=1' '&& eval_split=0' \
-    "echo \"\$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)\""
+    "echo \$(eval 'x=\${y%)} cd /tmp'; git diff -- x .env)"
+mutation "the second reading, where the first ) ends a substitution" \
+    '((mixed_parens && !first_paren))' '((0))' \
+    "echo \$((1)) \$X"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "reading the ) after a case pattern as closing nothing" \
+    '&& note_case_word "${raw_word}"' '&& :' \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo y;; esac) bash -c 'git diff'"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "resuming a command only at the ) of a paren that saved it" \
+    '((${cmd_saved[paren_opens[idx]]:-0}))' '((${#cmd_stack[@]}))' \
+    "<.env <((true)) git log -1"
+mutation "reading again with case taken for an ordinary word" \
+    '((saw_case && !first_paren))' '((0))' \
+    "echo \$(GIT_EXTERNAL_DIFF=./p A=<(echo do case in) git diff)"
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"

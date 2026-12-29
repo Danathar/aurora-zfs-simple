@@ -321,6 +321,22 @@ if [[ "${1-}" != --within-budget ]]; then
   ((status == 124 || status == 137)) && refuse "${BUDGET_MSG}"
   exit "${status}"
 fi
+# A reading this hook starts of another text is marked the same way. With
+# `--first-paren` the reading takes the first `)` inside a `$(...)` for its end
+# (see the end of this file), and so does every reading it starts.
+GATE_MODE=(--within-budget)
+first_paren=0
+if [[ "${2-}" == --first-paren ]]; then
+  GATE_MODE+=(--first-paren)
+  first_paren=1
+fi
+# With `--plain-case` the reading takes `case` and `esac` for ordinary words, so
+# every `)` pairs with the last open paren (see the end of this file).
+plain_case=0
+if [[ "${2-}" == --plain-case ]]; then
+  GATE_MODE+=(--plain-case)
+  plain_case=1
+fi
 
 DIFF_MSG='blocked: this git diff would compare paths as plain files (git'"'"'s --no-index mode, which needs no flag once two operands are given), so it prints any file on disk -- cosign.key, a .env, a private key outside this repository -- past the Read(...) deny rules in .claude/settings.json. Describe such a file with ls -l or wc -c instead.'
 
@@ -552,7 +568,15 @@ raw_escaped=0
 redirect_pending=0 # the next word is the target of a redirection
 redirect_op=''     # the operator of that redirection, as typed
 after_redirect=0   # the previous unquoted character was `<` or `>`
-subst_depth=0      # open `$(` substitutions, whose `)` is not a subshell's
+# What each `)` closes. The innermost open construct is last: the entry of an
+# open paren, or for a `case` the part of it being read (`case` before its `in`,
+# `pattern`, `body`). The first element is empty and stands for none.
+paren_stack=('')
+subst_depth=0      # open `$(` substitutions, when the first `)` ends the innermost
+mixed_parens=0     # 1 when that reading may differ from the pairing of each `)`
+saw_case=0         # 1 once a word was taken for the `case` statement
+paren_opens=()     # per `)` or `$)`: the entry it closes; unset for one that closes nothing
+heredoc_parens=()  # paren_stack outside the here-document bodies being read
 extglob_depth=0    # open parentheses of an extended glob in the word being read
 heredoc_delims=()  # delimiter words of the here-documents opened on this line
 heredoc_strips=()  # 1 beside a delimiter that `<<-` opened
@@ -638,7 +662,30 @@ hash_is_text() {
   [[ "${before}" == *"${open}"* && "${before##*"${open}"}" != *'}'* ]]
 }
 
+# Keeps track of the open `case` statements in `paren_stack`, from the word $1
+# that is about to be recorded: the `)` after a case pattern closes no paren.
+# `case` and `esac` count only where bash could read a reserved word: after a
+# separator (whose typed spelling is empty) or another reserved word.
+note_case_word() {
+  local top="${paren_stack[-1]}"
+  ((plain_case)) && return 0
+  if [[ "$1" == in ]]; then
+    [[ "${top}" == case ]] && paren_stack[-1]=pattern
+  elif [[ "${raw_words[*]: -1}" == @(''|'{'|'}'|'!'|']]'|if|then|elif|else|while|until|do|fi|done|'esac'|in|time|-p|coproc) ]]; then
+    if [[ "$1" == case && "${top}" != pattern ]]; then
+      paren_stack+=(case)
+      saw_case=1
+    elif [[ "$1" == 'esac' && "${top}" == @(pattern|body) && "${words[-1]}" != '|' ]]; then
+      unset 'paren_stack[-1]' # `x|esac)` is a pattern, not the end
+    fi
+  fi
+}
+# Records the separator just pushed as the innermost open paren.
+open_paren() {
+  paren_stack+=($((${#words[@]} - 1)))
+}
 push_word() {
+  [[ "$1" == word ]] && note_case_word "${raw_word}"
   raw_words+=("${raw_word}")
   words+=("${raw_word//[\'\"\\]/}")
   kinds+=("$1")
@@ -718,7 +765,7 @@ add_heredoc_reread() {
 }
 
 open_heredocs() {
-  local n=0 k delim line found joined quoted body_start
+  local n=0 k delim line found joined quoted body_start end_known=1
   local -a lines
   mapfile -t lines <<<"${command_string:i+1}"
   heredoc_end="${i}"
@@ -744,6 +791,7 @@ open_heredocs() {
         found=1
       elif [[ "${line}" == "${delim}"[\)\`]* ]]; then
         heredoc_literal=1
+        end_known=0
         add_heredoc_reread "${line#"${delim}"}${command_string:heredoc_end}"
       fi
       # Bash removes a backslash-newline from a body it expands, so the next
@@ -755,11 +803,18 @@ open_heredocs() {
     done
     if ((!found)); then
       heredoc_literal=1
+      end_known=0
       add_heredoc_reread "${command_string:body_start}"
     elif ((!quoted)); then
       add_heredoc_reread "${command_string:body_start:heredoc_end-body_start}"
     fi
   done
+  # A paren in a body closes none outside it (`1) first`), unless the body may
+  # have ended before that paren.
+  if ((end_known)); then
+    heredoc_parens=("${paren_stack[@]}")
+    paren_stack=('')
+  fi
 }
 
 for ((i = 0; i < ${#command_string}; i++)); do
@@ -773,6 +828,10 @@ for ((i = 0; i < ${#command_string}; i++)); do
     heredoc_end=-1
     heredoc_delims=() # a `<<` in a body is text of it
     heredoc_strips=()
+    if ((${#heredoc_parens[@]})); then
+      paren_stack=("${heredoc_parens[@]}")
+      heredoc_parens=()
+    fi
   fi
   prev_redirect="${after_redirect}"
   after_redirect=0
@@ -884,6 +943,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
         push_word word
       fi
       push_sep '('
+      open_paren
       ((i++))
       continue
     fi
@@ -943,6 +1003,7 @@ for ((i = 0; i < ${#command_string}; i++)); do
       end_word
       # shellcheck disable=SC2016 # the literal `$(` is the separator's name
       push_sep '$('
+      open_paren
       ((subst_depth++))
     else
       # `NAME=(` opens an array assignment: the words up to its `)` are the
@@ -952,17 +1013,48 @@ for ((i = 0; i < ${#command_string}; i++)); do
       [[ "${raw_word}" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=$ ]] && array_open=1
       push_sep '('
       ((array_open)) && array_opens[${#words[@]} - 1]=1
+      # A pattern's optional `(` is closed by the `)` that ends the pattern.
+      [[ "${paren_stack[-1]}" == pattern ]] && paren_stack[-1]=body
+      open_paren # a subshell's, a function's or an array's
     fi
     ;;
   ')')
-    if ((subst_depth > 0)); then
-      ((subst_depth--))
-      push_sep '$)'
-    else
+    # Each `)` is paired with what it closes, so that only the one that ends a
+    # `$(` is named `$)`. In `$(NAME=value A=<(x) bash -c '...')` the first `)`
+    # ends the `<(`, and the command inside the `$(` goes on after it (#634).
+    end_word
+    while [[ "${paren_stack[-1]}" == @(case|body) ]]; do
+      unset 'paren_stack[-1]' # a `case` with no `esac` before this `)`
+    done
+    paren_top="${paren_stack[-1]}"
+    if ((first_paren)); then
+      if ((subst_depth > 0)); then push_sep '$)'; else push_sep ')'; fi
+      paren_opens[${#words[@]} - 1]=$((${#words[@]} - 1)) # ends whatever is open
+    elif [[ -z "${paren_top}" ]]; then
       push_sep ')'
+    elif [[ "${paren_top}" == pattern ]]; then
+      paren_stack[-1]=body
+      push_sep ')'
+    else
+      unset 'paren_stack[-1]'
+      # shellcheck disable=SC2016 # the literal `$(` is the separator's name
+      if [[ "${words[paren_top]}" == '$(' ]]; then push_sep '$)'; else push_sep ')'; fi
+      paren_opens[${#words[@]} - 1]=${paren_top}
     fi
+    # Only a `)` that ends no `$(` and stands inside something else, or that
+    # closes nothing, is read differently when the first `)` ends a `$(`.
+    if [[ "${words[-1]}" == ')' ]] &&
+      { ((subst_depth > 0 || in_body || ${#paren_stack[@]} > 1)) || [[ -z "${paren_opens[${#words[@]} - 1]:-}" ]]; }; then
+      mixed_parens=1
+    fi
+    ((subst_depth > 0)) && ((subst_depth--))
     ;;
-  ';' | '`') push_sep "${ch}" ;;
+  ';')
+    push_sep ';'
+    # `;;`, `;&` and `;;&` end a case clause; a pattern or `esac` follows.
+    [[ "${paren_stack[-1]}" == body && "${next}" == [\;\&] ]] && paren_stack[-1]=pattern
+    ;;
+  '`') push_sep "${ch}" ;;
   *) raw_word+="${ch}" ;;
   esac
 done
@@ -1991,6 +2083,7 @@ bash_options=0 # a gated bash is still reading option words, as bash itself does
 bash_optvals='' # one letter per -o/-O still waiting for its value, in order
 cmd_argv0=0   # an exec/env option before the name set bash's zeroth argument
 cmd_stack=()  # the outer command's state, while a `$(...)` is being read
+cmd_saved=()  # 1 at each paren whose `)` resumes the command saved there
 cmd_stack_subst=() # per cmd_stack entry: 1 opened by a substitution, 0 by an extglob pattern
 export_idx=-1 # the first word at which an export-family command arms a variable
 gate_idx=-1   # the last word at which a gated command or git is running
@@ -2033,7 +2126,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # shellcheck disable=SC2016 # the literal `$(` is the separator's name
     if [[ "${words[idx]}" == '$(' || "${words[idx]}" == '(' ]]; then
       worktree_stack+=("${worktree_moved}")
-    elif [[ "${words[idx]}" == '$)' || "${words[idx]}" == ')' ]] && ((${#worktree_stack[@]})); then
+    elif [[ -n "${paren_opens[idx]:-}" ]] && ((${#worktree_stack[@]})); then
       worktree_moved="${worktree_stack[-1]}"
       unset 'worktree_stack[-1]'
     elif [[ "${words[idx]}" == '`' ]]; then
@@ -2086,10 +2179,12 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
         [[ "${words[idx - 1]}" == '<(' || "${words[idx - 1]}" == '>(' ]]; }; then
       cmd_stack+=("${cmd_writes} ${cmd_reads} ${cmd_subst} ${cmd_heredoc} ${cmd_assign} ${cmd_bash} ${cmd_named} ${cmd_gated} ${cmd_git} ${cmd_export} ${cmd_export_idx} ${cmd_xargs} ${cmd_prefix}")
       cmd_stack_subst+=($((1 - extglob_open)))
+      cmd_saved[idx]=1
       reset_command
       continue
     fi
-    if [[ "${words[idx]}" == '$)' || "${words[idx]}" == ')' ]] && ((${#cmd_stack[@]})); then
+    if [[ -n "${paren_opens[idx]:-}" ]] &&
+      { ((${cmd_saved[paren_opens[idx]]:-0})) || ((first_paren && ${#cmd_stack[@]})); }; then
       check_gated_command
       read -r cmd_writes cmd_reads cmd_subst cmd_heredoc cmd_assign cmd_bash cmd_named cmd_gated cmd_git cmd_export cmd_export_idx cmd_xargs cmd_prefix <<<"${cmd_stack[-1]}"
       unset 'cmd_stack[-1]'
@@ -2520,6 +2615,8 @@ substitution_end() {
   local depth=0
   for ((sub_close = $1; sub_close < ${#words[@]} - 1; sub_close++)); do
     [[ "${kinds[sub_close]}" == sep ]] || continue
+    # The `)` of a case pattern closes nothing.
+    [[ "${words[sub_close]}" == ')' && -z "${paren_opens[sub_close]:-}" ]] && continue
     case "${words[sub_close]}" in
     '(' | '$(') ((depth++)) ;;
     ')' | '$)') ((--depth)) || return 0 ;;
@@ -3729,7 +3826,7 @@ for ((idx = 0; idx < ${#words[@]}; idx++)); do
     # shellcheck disable=SC2016 # the literal `$(` is the separator's name
     if [[ "${words[idx]}" == '$(' || "${words[idx]}" == '(' ]]; then
       worktree_stack+=("${worktree_moved}")
-    elif [[ "${words[idx]}" == '$)' || "${words[idx]}" == ')' ]] && ((${#worktree_stack[@]})); then
+    elif [[ -n "${paren_opens[idx]:-}" ]] && ((${#worktree_stack[@]})); then
       worktree_moved="${worktree_stack[-1]}"
       unset 'worktree_stack[-1]'
     elif [[ "${words[idx]}" == '`' ]]; then
@@ -4208,7 +4305,7 @@ expands_to_gated_command() {
 refuse_if_refused_alone() {
   local program="$1" inner="$2" reason status
   reason="$(jq -nc --arg c "${inner}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)"
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)"
   status=$?
   ((status == 0)) && return 0
   refuse "${UNLISTED_PROGRAM_MSG} Here ${program} runs \`${inner}\`, and on its own that command is refused: ${reason:-the reading exited ${status}}"
@@ -4219,7 +4316,7 @@ refuse_if_refused_alone() {
 for text in "${heredoc_rereads[@]}"; do
   [[ "${text}" == *[\'\"]* ]] || continue
   reason="$(jq -nc --arg c "${text}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${reason:-blocked: reading the text after a here-document failed}"
 done
 
@@ -4373,7 +4470,7 @@ for ((rq_pos = 0; rq_pos < ${#command_string}; rq_pos++)); do
 done
 if ((quoted_substitution)) && mentions_gated_command "${rq_live}"; then
   reason="$(jq -nc --arg c "${rq_out}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${QUOTED_SUBST_MSG} The reason: ${reason:-the reading failed}"
 fi
 
@@ -4810,10 +4907,11 @@ unlisted_program_refusal() {
       fi
       if ((eval_parses)); then
         eval_group_read=1
-        # Inside a `$(...)` the split takes any `)` for the one that ends it,
-        # so the `)` of `f()` or of a case pattern in eval's text, unquoted
-        # by that reading, parts what the text does from the git command
-        # after it: `echo "$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"`.
+        # Inside a `$(...)` the split may take a `)` for the one that ends it:
+        # any `)` when the string is read with the first one as the end, and
+        # the one of `${x%)}` in both readings. In eval's text, unquoted by
+        # that reading, it parts what the text does from the git command after
+        # it: `echo "$(eval 'f() { cd /tmp; }'; f; git diff -- x .env)"`.
         # The reading below keeps the two together, so it is made as well.
         ((${#outer_commands[@]})) && [[ "${eval_text}" == *')'* ]] && eval_split=1
       elif ((redirected)) && mentions_gated_command "${eval_text}"; then
@@ -5012,6 +5110,8 @@ for ((idx = 0; idx <= ${#words[@]}; idx++)); do
       nested=1
       unset 'around[-1]'
     fi
+  elif [[ "${sep}" == ')' && -z "${paren_opens[idx]:-}" ]]; then
+    sep=';' # the `)` of a case pattern ends no nested command
   fi
   # shellcheck disable=SC2016 # the literal `$(` and `$)` are separator names
   case "${sep}" in
@@ -5219,7 +5319,7 @@ later_change_reaches() {
 later_read() {
   local reason
   reason="$(jq -nc --arg c "$1${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
-    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" --within-budget 2>&1 >/dev/null)" ||
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
     refuse "${LATER_MSG} ${reason:-the reading failed}"
 }
 
@@ -5273,5 +5373,30 @@ if ((${#later_moves[@]} || later_export >= 0 || ${#assigned_calls[@]})); then
 fi
 ((later_dir)) && later_read 'cd / && '
 ((later_env)) && later_read 'export exported; '
+
+# The other readings below are started by this one only.
+((plain_case)) && exit 0
+
+# The string is read once more with the first `)` inside a `$(...)` taken for its
+# end, whatever that `)` closes, and refused when either reading refuses it.
+# That was the only reading before #634. It holds words the pairing knows to be
+# arguments to the name rules (`echo $((1)) $X`) and keeps a setting on the
+# commands inside a function in a value, so dropping it would allow more.
+if ((mixed_parens && !first_paren)); then
+  reason="$(jq -nc --arg c "${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" --first-paren 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: the second reading of this command failed}"
+fi
+
+# Telling the `case` statement from the word `case` takes bash's whole grammar:
+# in `A=(case x in x)` and `<(echo do case in)` it is text, and a `)` taken for a
+# pattern's closes nothing, so the setting before it is lost. Where a `case` was
+# counted, the string is read once more with none, and refused when that reading
+# refuses it.
+if ((saw_case && !first_paren)); then
+  reason="$(jq -nc --arg c "${command_string}" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" --plain-case 2>&1 >/dev/null)" ||
+    refuse "${reason:-blocked: the reading of this command without case failed}"
+fi
 
 exit 0
