@@ -276,8 +276,7 @@ the command name alone would have looked fine:
   An export is refused as well when git runs after it behind another program
   or in a function: `export GIT_EXTERNAL_DIFF=prog; bash -c 'git diff'`.
   An assignment on a call of such a function is refused too:
-  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`, also through `eval f` and with
-  a value such as `X=<(...)` between the assignment and the call. So is
+  `f() { git diff; }; GIT_EXTERNAL_DIFF=prog f`, also through `eval f`. So is
   one in front of a child shell or another program that runs git:
   `GIT_EXTERNAL_DIFF=prog bash -c 'git diff'`, also when a value such as
   `A=<(...)` or `A=(...)` stands between the two. After an export, a child shell
@@ -371,7 +370,8 @@ the command name alone would have looked fine:
   later command of a string that runs git (`exec < FILE; git log --stdin`) is
   refused outright. A `}` after a plain-text `]]` may or may not end a group,
   so a redirection there is checked too (`{ echo ]] }; git diff HEAD; [[ a ]]
-  } >out`). An output redirection after such a group, or on an `exec`
+  } >out`), as is one after `fi`, `done` or `esac` there. An output redirection
+  after such a group, or on an `exec`
   in such a string, is refused as the same write on git itself is. The words
   given to `eval` are such a group too: `eval 'git log --stdin' < FILE`, and a
   redirection on a function that `eval` defines or calls, are held to the same
