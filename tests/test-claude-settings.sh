@@ -3231,6 +3231,10 @@ corpus_row refuse "1 group: an output file before a process substitution and a t
     'f() { git diff HEAD; }; >out.txt [[ <(echo) ]] then f'
 corpus_row allow "1 group: an inner group with an output file, after git in the outer one" \
     '{ git log -1; { echo x; } >out.txt; }'
+# If the closing `)` never takes the `{` off the stack, the hook runs until its
+# time limit and then refuses, so only an allow row can show that.
+corpus_row allow "1 group: a subshell after a redirected command named {, no output file" \
+    '( < <(echo) {; git log -1 )'
 corpus_row refuse "1 group: input on a brace group after a redirected command named {" \
     '{ git log --stdin; < <(echo) {; } <.env'
 corpus_row refuse "1 group: eval of a plain-text ]] } and a call, after a redirection" \
