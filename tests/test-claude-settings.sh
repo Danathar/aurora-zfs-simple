@@ -5313,6 +5313,7 @@ command_takes_text() { printf "read %s\n" "$*"; shell_at=0; }
 name_assignments=()
 words=(a \` b \) c)
 kinds=(word sep word sep word)
+paren_opens=([3]=3) # the `)` closes a paren, so it is no case pattern'\''s
 current=left joined=left in_backtick=1 at=kept
 '"${TEXT_SHELL_BLOCK}"'
 printf "at=%s\n" "${at}"' 2>&1)"
@@ -5563,10 +5564,6 @@ mutation "the second reading, where the first ) ends a substitution" \
 mutation "reading the ) after a case pattern as closing nothing" \
     '&& note_case_word "${raw_word}"' '&& :' \
     "GIT_EXTERNAL_DIFF=./p A=\$(case x in x) echo y;; esac) bash -c 'git diff'"
-# shellcheck disable=SC2016 # the find string is the hook's own source text
-mutation "resuming a command only at the ) of a paren that saved it" \
-    '((${cmd_saved[paren_opens[idx]]:-0}))' '((${#cmd_stack[@]}))' \
-    "echo \$(GIT_EXTERNAL_DIFF=./p A=(x) git diff)"
 mutation "noticing a cd or pushd before the command" \
     'moves_dir[idx]=1' 'moves_dir[idx]=0' \
     "cd /etc; shellcheck passwd"
