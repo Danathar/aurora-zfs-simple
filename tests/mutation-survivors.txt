@@ -262,3 +262,20 @@
 # declarations changes nothing.
 .claude/hooks/gate-git-diff.sh	delete	paren_opens=()     # per `)` or `$)`: the entry it closes; unset for one that closes nothing
 .claude/hooks/gate-git-diff.sh	delete	cmd_saved=()  # 1 at each paren whose `)` resumes the command saved there
+#
+# A reading started by a --first-paren or --plain-case reading, with the flag
+# left off, is the full reading. That one makes the flagged reading itself
+# wherever the two can differ, so it refuses all the flagged one would. It could
+# only refuse more, and no command is known on which it does.
+.claude/hooks/gate-git-diff.sh	delete	GATE_MODE+=(--first-paren)
+.claude/hooks/gate-git-diff.sh	delete	GATE_MODE+=(--plain-case)
+#
+# note_case_word's only caller runs it after `&&` and goes on to other lines,
+# so its status is never read.
+.claude/hooks/gate-git-diff.sh	return 0	((plain_case)) && return 0
+#
+# Without the decrement the count only stays high. The pairing reading names each
+# `)` from paren_stack, so there a high count only asks for one more reading. A
+# --first-paren reading then names a later `)` `$)` with no `$(` left open for it
+# to resume. No command is known on which that changes the answer.
+.claude/hooks/gate-git-diff.sh	delete	((subst_depth > 0)) && ((subst_depth--))

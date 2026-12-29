@@ -3688,6 +3688,23 @@ corpus_row refuse "1 paren: a here-document ended by the closing paren" \
     $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff'
 corpus_row refuse "1 paren: the same, with the delimiter again after it" \
     $'GIT_EXTERNAL_DIFF=$(cat <<EOF\nx\nEOF) git diff\nEOF\n'
+# Only a here-document body that surely ended hides its parens from the ones
+# outside it, and only until that body is over.
+corpus_row refuse "1 paren: a subshell, then a here-document ended by the closing paren" \
+    $'echo $(GIT_EXTERNAL_DIFF=./p A=$( (true); cat <<EOF\nEOF) git diff)\nEOF\ntrue'
+corpus_row refuse "1 paren: a subshell, then a here-document with no delimiter line" \
+    $'echo $(GIT_EXTERNAL_DIFF=./p A=$( (true); cat <<EOF\nx) git diff)'
+corpus_row refuse "1 paren: a second here-document whose delimiter closes a subshell" \
+    $'cat <<A\nA\necho $(GIT_EXTERNAL_DIFF=./p A=$( (cat <<E\nE)\nE\n) git diff)'
+# The optional `(` of a pattern leaves a clause, where a `case` can start.
+corpus_row refuse "1 paren: a case inside a clause whose pattern opens with a paren" \
+    "GIT_EXTERNAL_DIFF=./p A=\$(case x in (x) case y in y) :;; esac;; z) :;; esac) bash -c 'git diff'"
+# A `$(` or `<(` left open in a here-document's body leaves the two readings of
+# a later `)` apart, so both are made.
+corpus_row refuse "1 paren: a subshell after a here-document holding an open substitution" \
+    $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=$(\nE\n(true) git diff'
+corpus_row refuse "1 paren: a ) after a here-document holding an open process substitution" \
+    $'cat <<\'E\'\nGIT_EXTERNAL_DIFF=./p A=<(\nE\n) git diff'
 # What is refused when the first `)` inside a `$(...)` is taken for its end stays
 # refused: the words after it may be names, and a setting outside reaches it.
 corpus_row refuse "1 paren: an expansion after arithmetic" \
@@ -3717,6 +3734,8 @@ corpus_row allow "1 paren: a move inside a substitution that holds a case" \
     "echo \$(cd /tmp; case x in (x) ls;; esac); git diff -- x .env"
 corpus_row allow "1 paren: arithmetic inside a substitution, then git" \
     "echo \$((1 + 2)); git log -1"
+corpus_row allow "1 paren: an expansion after a substitution that follows a case" \
+    "case x in x) :;; esac; echo \$(date) \$X"
 
 # Each echo or printf is read on its own, with nothing left from the one before.
 corpus_row allow "1 text: two echoes that name an option only together" \
