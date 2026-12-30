@@ -118,6 +118,10 @@ Reboot after switching.
 
 ## Switching Back To Upstream
 
+Upstream Aurora has no ZFS, so your ZFS pools will not import there. Anything
+kept on a pool, home directories included, stays out of reach until you switch
+to an image that has ZFS. To keep your pools, use this image or a fork of it.
+
 To go back to upstream Aurora DX stable:
 
 ```bash
@@ -391,6 +395,13 @@ zpool status
 
 Your ZFS pools should import normally.
 
+Do not run `zpool upgrade` while you may still want to roll back, even if
+`zpool status` suggests it. The upgrade can turn on pool features that the
+OpenZFS in an earlier image cannot read. `bootc rollback` would then boot that
+image, but it could not import the pool, and the upgrade cannot be undone. A
+weekly build can move to a new OpenZFS line, so this applies after later updates
+too.
+
 ## Signature Verification
 
 ```bash
@@ -410,7 +421,7 @@ every `bootc upgrade` after it.
 
 ## Project Continuity & Trust
 
-Upstream Aurora is removing ZFS support starting with its Fedora 45 images
+Upstream Aurora has removed ZFS support: its Fedora 45 images do not include it
 ([ublue-os/aurora#1765](https://github.com/ublue-os/aurora/issues/1765)), and
 this repository, along with its sibling
 [`zfs-kinoite-complex`](https://github.com/Danathar/zfs-kinoite-complex), is
@@ -464,7 +475,9 @@ does not stop working; it stops receiving new kernel/ZFS compatibility fixes
 (see [If The Kernel Moves Ahead Of
 Aurora](#if-the-kernel-moves-ahead-of-aurora)). Watch the **last good build**
 badge at the top of this file — if it stops advancing, treat that as the
-signal to switch back to upstream Aurora or to a fork you control.
+signal to switch to a fork you control, which keeps ZFS. Switch back to
+upstream Aurora only if you no longer need your ZFS pools (see
+[Switching Back To Upstream](#switching-back-to-upstream)).
 
 ## About this project
 

@@ -50,7 +50,11 @@
 #     checkout's slug equal to the concrete one test-signing-key.sh holds to
 #     build.yml, and the unchecked one differing by the flag alone; its lsmod
 #     check against the modules build_files/zfs.sh requires and loads, and run
-#     before any zpool command, for the reason ci/boot-test.sh gives.
+#     before any zpool command, for the reason ci/boot-test.sh gives;
+#   * the two ways out: that upstream Aurora is said to have no ZFS, a fork is
+#     the exit that keeps it, `zpool upgrade` is warned against, and neither
+#     README.md nor docs/strategy.md calls the removal still to come. Whether
+#     upstream ships ZFS is outside this checkout; this holds the warnings only.
 #
 # The `nvidia-legacy` branch and tag, the upstream discussion link and the
 # disclaimer are claims about things outside this checkout, and are left alone.
@@ -648,5 +652,32 @@ assert_contains "the zpool the checks run comes from the zfs userspace package z
     "$(grep -vE '^[[:space:]]*#' "${ZFS_SH}")" '/tmp/rpms/kmods/zfs/zfs-*.rpm'
 assert_contains "and it reboots before checking, since the module loads at boot" \
     "${rebase_prose}" 'Reboot after the switch, then validate ZFS'
+
+# --- 10. the ways out, and what each costs a ZFS pool -------------------------
+
+# A section's prose with code-span backticks dropped and wrapping undone.
+flat_section() {
+    section_body "$1" "$2" | tr '\n' ' ' | tr -d '`' | sed -E 's/[[:space:]]+/ /g'
+}
+
+assert_contains "Switching Back To Upstream says pools will not import there" \
+    "$(flat_section '## Switching Back To Upstream' "${README_MD}")" \
+    'Upstream Aurora has no ZFS, so your ZFS pools will not import there.'
+continuity="$(flat_section '## Project Continuity & Trust' "${README_MD}")"
+assert_contains "Project Continuity & Trust names a fork as the exit that keeps ZFS" \
+    "${continuity}" 'switch to a fork you control, which keeps ZFS.'
+assert_contains "and upstream as the exit only for those done with their pools" \
+    "${continuity}" 'Switch back to upstream Aurora only if you no longer need your ZFS pools'
+assert_contains "the post-rebase checks warn against zpool upgrade while rollback matters" \
+    "${rebase_prose}" 'Do not run zpool upgrade while you may still want to roll back'
+
+for page in "${README_MD}" "${REPO_ROOT}/docs/strategy.md"; do
+    if tr '\n' ' ' <"${page}" | grep -qE 'Aurora[[:space:]]+is[[:space:]]+(removing|dropping)'; then
+        _fail "$(basename "${page}") describes the upstream ZFS removal as done" \
+            "it still says Aurora is removing or dropping ZFS"
+    else
+        _pass "$(basename "${page}") describes the upstream ZFS removal as done"
+    fi
+done
 
 finish

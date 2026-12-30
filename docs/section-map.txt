@@ -109,7 +109,7 @@
 ## Switching To This Image
   joined: tests/test-signing-key.sh
 ## Switching Back To Upstream
-  prose: narrative: the command to return to upstream Aurora, an image this repository does not build
+  joined: tests/test-readme.sh
 ## What It Uses
   joined: tests/test-readme.sh
 ## Which Upstream Builds An Image Came From
@@ -131,7 +131,7 @@
 ## Signature Verification
   joined: tests/test-signing-key.sh
 ## Project Continuity & Trust
-  prose: narrative: why the project exists and who it is for
+  joined: tests/test-readme.sh
 ## About this project
   prose: narrative: who maintains the project
 ## Maintained with Hive (ACMM L6)
