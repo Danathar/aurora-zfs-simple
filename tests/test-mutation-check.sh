@@ -456,6 +456,142 @@ assert_status "an operator edit inside the program still runs, and the weak test
 assert_contains "only the operator edit is made there" "${output}" \
     "0 caught, 0 listed as equivalent, 1 survived, 0 not valid bash"
 
+# --- The gate hook's recorded calls are replayed first (#642) -----------------
+# The fixture's hook refuses a payload holding "secret". It appends each payload
+# it reads to CALL_LOG and its test file appends a line to RUNS, so the cases
+# below can tell a replayed call from a full run of the test files. RUNS holds
+# one line for the unedited tests and one for the recording, then one for each
+# edit the replays did not catch.
+new_hook_fixture() {
+    local dir="$1"
+    new_fixture "${dir}"
+    mkdir -p "${dir}/.claude/hooks"
+    cat >"${dir}/.claude/hooks/gate-git-diff.sh" <<'SCRIPT'
+#!/usr/bin/env bash
+# Refuses a payload that names a secret.
+payload="$(cat)"
+printf '%s\n' "${payload}" >>"${CALL_LOG}"
+verdict=0
+if [[ "${payload}" == *secret* ]]; then
+    verdict=2
+fi
+if [[ "${payload}" == "dir "* && ! -d "${payload#dir }" ]]; then
+    verdict=1
+    verdict=0
+fi
+if ((verdict)); then
+    echo "blocked: ${payload}" >&2
+fi
+exit "${verdict}"
+SCRIPT
+    cat >"${dir}/tests/test-claude-settings.sh" <<'TEST'
+#!/usr/bin/env bash
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+echo run >>"${RUNS}"
+row() {
+    message="$(printf '%s' "$3" | bash "${root}/.claude/hooks/gate-git-diff.sh" 2>&1)"
+    [[ $? == "$1" ]] || exit 1
+}
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "${scratch}"' EXIT
+row 0 "a harmless payload" "read notes"
+row 0 "a directory that exists while the test runs" "dir ${scratch}"
+row 2 "a payload naming a secret" "read the old secret"
+TEST
+    printf '#!/usr/bin/env bash\n' >"${dir}/tests/test-gate-refusal-corpus.sh"
+    printf '#!/usr/bin/env bash\n' >"${dir}/tests/test-gate-refusal-docs.sh"
+    commit_fixture "${dir}"
+}
+# run_hook_check <dir>: run_check with one worker and the two logs beside <dir>.
+run_hook_check() {
+    : >"$1.runs"
+    : >"$1.calls"
+    run_check "$1" MUTATION_JOBS=1 RUNS="$1.runs" CALL_LOG="$1.calls"
+}
+assert_full_runs() {
+    local description="$1" expected="$2" runs
+    runs="$(grep -c run "$3.runs")"
+    check "${description}" "$((runs == expected ? 0 : 1))" "expected ${expected} runs of the test file, saw ${runs}"
+}
+
+# The new row stands after the old one in the test file and is replayed first:
+# the last three calls are its own (edited, unedited, edited again).
+new_hook_fixture "${WORK_DIR}/replay"
+sed -i 's/^    verdict=2$/    verdict="2"/' "${WORK_DIR}/replay/.claude/hooks/gate-git-diff.sh"
+printf 'row 2 "a new row" "read the new secret"\n' >>"${WORK_DIR}/replay/tests/test-claude-settings.sh"
+output="$(run_hook_check "${WORK_DIR}/replay")"
+assert_status "an edit that changes a recorded call's exit status: exit 0" 0 "$?"
+assert_contains "the call in the tests' scratch directory is not replayed" "${output}" \
+    "replaying 3 of the 4 calls the tests make to .claude/hooks/gate-git-diff.sh"
+assert_contains "the edit is caught" "${output}" "1 caught, 0 listed as equivalent, 0 survived"
+assert_contains "and it is a replayed call that caught it" "${output}" "1 of the caught edits were caught by a replayed call"
+assert_full_runs "so the full test files did not run for it" 2 "${WORK_DIR}/replay"
+if [[ "$(tail -n 3 "${WORK_DIR}/replay.calls" | sort -u)" == "read the new secret" ]]; then
+    check "a row the change added is replayed before the others" 0
+else
+    check "a row the change added is replayed before the others" 1 "last calls: $(tail -n 3 "${WORK_DIR}/replay.calls")"
+fi
+
+# Only the message changes, which no exit status shows.
+new_hook_fixture "${WORK_DIR}/replay-full"
+sed -i 's/echo "blocked: /echo "blocked, /' "${WORK_DIR}/replay-full/.claude/hooks/gate-git-diff.sh"
+printf '[[ "${message}" == blocked* ]] || exit 1\n' >>"${WORK_DIR}/replay-full/tests/test-claude-settings.sh"
+output="$(run_hook_check "${WORK_DIR}/replay-full")"
+assert_status "an edit no replay catches and the full test files do: exit 0" 0 "$?"
+assert_contains "the edit is caught by the full test files" "${output}" "1 caught, 0 listed as equivalent, 0 survived"
+assert_contains "and not by a replayed call" "${output}" "0 of the caught edits were caught by a replayed call"
+assert_full_runs "an edit no replay catches goes to the full test files" 3 "${WORK_DIR}/replay-full"
+
+# The changed line runs only when the directory is missing: never in the tests,
+# but in any replay of that call, since the tests removed the directory.
+new_hook_fixture "${WORK_DIR}/replay-gone"
+sed -i 's/^    verdict=0$/    verdict="0"/' "${WORK_DIR}/replay-gone/.claude/hooks/gate-git-diff.sh"
+output="$(run_hook_check "${WORK_DIR}/replay-gone")"
+assert_status "an edit only a replay without the scratch directory would notice fails the run" 1 "$?"
+assert_contains "it is reported as a survivor, not as caught" "${output}" "SURVIVED .claude/hooks/gate-git-diff.sh:11 [delete] :"
+assert_full_runs "the full test files ran for it" 3 "${WORK_DIR}/replay-gone"
+
+# With no comment on its second line, the hook has no place for the recorder.
+new_hook_fixture "${WORK_DIR}/replay-none"
+sed -i '2d' "${WORK_DIR}/replay-none/.claude/hooks/gate-git-diff.sh"
+commit_fixture "${WORK_DIR}/replay-none"
+sed -i 's/^    verdict=2$/    verdict="2"/' "${WORK_DIR}/replay-none/.claude/hooks/gate-git-diff.sh"
+output="$(run_hook_check "${WORK_DIR}/replay-none")"
+assert_status "with nothing recorded the edit is still caught: exit 0" 0 "$?"
+assert_contains "the run says that nothing is replayed" "${output}" "every edit runs its full test files"
+assert_full_runs "and the full test files caught it" 2 "${WORK_DIR}/replay-none"
+
+# A call whose exit status the tests do not check is not replayed: the edit
+# changes that status, and no test would notice.
+new_hook_fixture "${WORK_DIR}/replay-skip"
+sed -i 's/^if ((verdict)); then$/if [[ "${payload}" == *cosign.pub* ]]; then\n    verdict=3\nfi\n&/' \
+    "${WORK_DIR}/replay-skip/.claude/hooks/gate-git-diff.sh"
+cat >>"${WORK_DIR}/replay-skip/tests/test-claude-settings.sh" <<'TEST'
+printf '%s' '{"tool_input":{"command":"/usr/bin/git log -1 --output=cosign.pub"}}' |
+    bash "${root}/.claude/hooks/gate-git-diff.sh" >/dev/null 2>&1
+exit 0
+TEST
+commit_fixture "${WORK_DIR}/replay-skip"
+sed -i 's/^    verdict=3$/    verdict="3"/' "${WORK_DIR}/replay-skip/.claude/hooks/gate-git-diff.sh"
+output="$(run_hook_check "${WORK_DIR}/replay-skip")"
+assert_status "an edit only an unchecked exit status shows fails the run" 1 "$?"
+assert_contains "it is reported as a survivor" "${output}" "SURVIVED .claude/hooks/gate-git-diff.sh:14 [delete] :"
+
+# Every run_pre in the real test file is followed by a check of its exit status,
+# or its command is in REPLAY_SKIP.
+skip_table="$(sed -n '/^REPLAY_SKIP=(/,/^)/p' "${CHECK}")"
+unchecked=""
+while IFS= read -r call; do
+    command="${call#*pre_payload_for \"}"
+    command="${command%\")\"}"
+    [[ "${skip_table}" == *"    \"${command}\""* ]] || unchecked+="${call}; "
+done < <(awk '
+    /^[[:space:]]*run_pre / { if (call) print call; call = $0; next }
+    /PRE_STATUS/ { call = "" }
+    END { if (call) print call }' "${SCRIPT_DIR}/test-claude-settings.sh")
+check "every run_pre in tests/test-claude-settings.sh has its exit status checked, or is in REPLAY_SKIP" \
+    "$([[ -z "${unchecked}" ]] && echo 0 || echo 1)" "neither: ${unchecked}"
+
 # --- The table names real files, and the gate hook is a target ---------------
 # The fixture above cannot see the real table, so read it from the script: every
 # test file a row names must exist here, and the hook must have a row rather
