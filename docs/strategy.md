@@ -18,7 +18,7 @@ what the README already commits to, in three places:
 
 - **About.** The README opens with what the image is for: ZFS on Aurora, built
   from upstream Universal Blue akmods, for people who already understand ZFS and
-  kernel-module matching. Upstream Aurora is dropping ZFS, so this repository is
+  kernel-module matching. Upstream Aurora has removed ZFS, so this repository is
   one of the places those users are being pointed to.
 - **[Project Continuity & Trust](../README.md#project-continuity--trust).** The
   repository answers the question of why anyone should depend on a
