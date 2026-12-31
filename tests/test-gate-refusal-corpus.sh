@@ -38,7 +38,7 @@ SETTINGS="${REPO_ROOT}/.claude/settings.json"
 
 # SHA-256 of the canonical tests/fixtures/gate-refusal-corpus.json in
 # Danathar/atomic-image-builder. Copy the file from there; never edit it here.
-CANONICAL_SHA256="7d1c8166e410822f033a42510f575868e54c67262b13ec2acb40d2323982ceab"
+CANONICAL_SHA256="28f7e00dd09c0f27985b4af910776e9ffad3df6f9411a5c9a84842ba3bfee2d0"
 
 # Allow rows this gate refuses on purpose. The corpus says these commands may
 # be allowed; this repository's gate is stricter and refuses them anyway.

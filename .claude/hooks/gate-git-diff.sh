@@ -5374,6 +5374,48 @@ fi
 ((later_dir)) && later_read 'cd / && '
 ((later_env)) && later_read 'export exported; '
 
+# A trap that fires between the commands of the string: DEBUG before each one,
+# ERR after one fails, RETURN when a function or a sourced file ends, and CHLD
+# after any program ends. Its action runs in this shell, so what it changes
+# reaches the commands below it: `trap 'cd /tmp' DEBUG; git diff -- a .env`
+# prints /tmp/.env. When the string names a gated command, the actions of all
+# such traps are read once more, in one reading, with a git command after them.
+# Bash takes a signal's name in either case, with or without SIG, and by its
+# number. Where the trap stands is not read, so one below the last git counts
+# too. A trap for any other signal runs at exit or when the signal arrives, so
+# what its action changes is not read. A signal list bash brace-expands
+# (`{DEBUG,ERR}`) is taken to hold one that fires.
+#
+# shellcheck disable=SC2016 # the backticks quote command spellings for the reader
+MIDLINE_TRAP_MSG='blocked: the action of a DEBUG, ERR, RETURN or CHLD trap runs between the commands of this string, so what it changes reaches the git or allow-listed command here: `trap '\''cd /tmp'\'' DEBUG; git diff -- a .env` runs git in /tmp. Drop the trap, or run the checked command on its own. Read with a git command after the action, the string is refused:'
+midline_text='' # the actions of the traps that fire between commands
+for ((idx = 0; idx < ${#words[@]}; idx++)); do
+  [[ "${kinds[idx]}" == word && "${words[idx]}" == trap ]] || continue
+  ((${body_flags[idx]:-0})) && continue
+  trap_operands=()
+  trap_raw=()
+  for ((k = idx + 1; k < ${#words[@]}; k++)); do
+    [[ "${kinds[k]}" == sep ]] && break
+    [[ "${kinds[k]}" == word ]] || continue
+    unquote_word "${raw_words[k]}"
+    ((${#trap_operands[@]} == 0)) && [[ "${unquoted}" == -- ]] && continue
+    trap_operands+=("${unquoted}")
+    trap_raw+=("${raw_words[k]}")
+  done
+  for ((k = 1; k < ${#trap_operands[@]}; k++)); do
+    name="${trap_operands[k]^^}"
+    brace_would_expand "${trap_raw[k]}" ||
+      [[ "${name#SIG}" == CHLD || "${name}" == @(DEBUG|ERR|RETURN) || "${name}" == "$(kill -l CHLD)" ]] || continue
+    midline_text+="${trap_operands[0]}"$'\n'
+    break
+  done
+done
+if [[ -n "${midline_text}" ]] && mentions_gated_command "${command_string}"; then
+  reason="$(jq -nc --arg c "${midline_text}git log -1" --arg d "${session_cwd}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' |
+    CLAUDE_PROJECT_DIR="${PWD}" "${BASH:-bash}" "${GATE_SELF}" "${GATE_MODE[@]}" 2>&1 >/dev/null)" ||
+    refuse "${MIDLINE_TRAP_MSG} ${reason:-the reading failed}"
+fi
+
 # The other readings below are started by this one only.
 ((plain_case)) && exit 0
 
