@@ -379,7 +379,8 @@ leave a tracking note when doing this.
 
 To find what the last good image was built from, read its labels:
 `org.aurora-zfs-simple.akmods-image` and `org.aurora-zfs-simple.akmods-zfs-image`
-each name the upstream build it used as `name:tag@digest`, and `ostree.linux`
+each name the upstream build it used as `name:tag@digest` (`name@digest` if
+that build was itself pinned by digest), and `ostree.linux`
 names its kernel (`skopeo inspect docker://ghcr.io/danathar/aurora-zfs-simple:<tag>`).
 Images published before these labels existed carry only `ostree.linux`.
 

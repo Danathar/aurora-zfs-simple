@@ -686,6 +686,23 @@ for shape in missing doubled; do
         "$(calls_of "${lab_dir}/calls")" "--mount=type=image"
     rm -f "${ARCHIVE}"
 done
+
+# A FROM line pinned by digest leaves its image in storage with no tag, and
+# podman lists the tag as `<none>`. The label must still be usable as a pin.
+pin_dir="$(mktemp -d "${TMP_ROOT}/rechunk-digest-pin.XXXXXX")"
+printf '%s\n' "ghcr.io/ublue-os/aurora-dx:<none>@sha256:${A64}" \
+    "ghcr.io/ublue-os/akmods:<none>@sha256:${B64}" \
+    "ghcr.io/ublue-os/akmods-zfs:<none>@sha256:${C64}" >"${pin_dir}/images"
+run_rechunk "${pin_dir}" "${TAG_LIST}"
+pin_call="$(grep -m1 "^run .*${CHUNKAH_IMAGE}" "${pin_dir}/calls")"
+assert_contains "a digest-pinned Aurora base is named without a tag" \
+    "${pin_call}" "--label org.opencontainers.image.base.name=ghcr.io/ublue-os/aurora-dx "
+assert_contains "a digest-pinned akmods image is labelled by name and digest" \
+    "${pin_call}" "--label org.aurora-zfs-simple.akmods-image=ghcr.io/ublue-os/akmods@sha256:${B64} "
+assert_contains "a digest-pinned akmods-zfs image is labelled by name and digest" \
+    "${pin_call}" "--label org.aurora-zfs-simple.akmods-zfs-image=ghcr.io/ublue-os/akmods-zfs@sha256:${C64} "
+rm -f "${ARCHIVE}"
+
 # The inherited ostree.linux is Aurora's kernel, which kernel-akmods.sh erased.
 # `--label KEY=VALUE` overrides the config's value in chunkah; the value has to
 # be the one the query returned, with no trailing newline folded in.
