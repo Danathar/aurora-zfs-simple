@@ -305,7 +305,10 @@ jobs:
               echo "expected exactly one ghcr.io/ublue-os/${name} image in storage, got: '${ref}'" >&2
               return 1
             fi
-            printf '%s\n' "${ref}"
+            # A FROM line that names a digest leaves the image in storage with
+            # no tag, which podman lists as `<none>`. Leave that out, so the
+            # label still works in a FROM line.
+            printf '%s\n' "${ref/:<none>@/@}"
           }
           base_ref="$(upstream_ref aurora-dx)"
           akmods_ref="$(upstream_ref akmods)"
