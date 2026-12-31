@@ -5205,7 +5205,7 @@ corpus_row allow "5 later: an assignment on a call, with a harmless trap" \
 corpus_row refuse "5 midline: a cd before a diff" \
     "trap 'cd /tmp' DEBUG; git diff -- a .env"
 # Read with a git command after it, the action is held to what the same words
-# are at the top level, where the descriptor move of \`exec>&2-\` is refused.
+# are at the top level, where the descriptor move of `exec>&2-` is refused.
 corpus_row refuse "5 midline: an exec that moves a descriptor" \
     "trap 'exec>&2-' DEBUG; git log -1"
 corpus_row refuse "5 midline: a lower-case name after --" \
