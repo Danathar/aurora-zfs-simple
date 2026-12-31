@@ -528,7 +528,7 @@ while IFS=$'\t' read -r ref cited provides; do
     stage="$(grep -oE 'AS [a-z0-9-]+' <<<"${cited}" | awk '{ print $2 }')"
     [[ -n "${stage}" ]] || continue
     for path in $(grep -oE '`/[A-Za-z0-9/_-]+`' <<<"${provides}" | tr -d '`'); do
-        if machine mount | grep -qE "^${stage}"$'\t'"${path}"$'\t'; then
+        if machine mount | grep -E "^${stage}"$'\t'"${path}"$'\t' >/dev/null; then
             _pass "${path} is mounted from the '${stage}' stage, as the table says"
         else
             _fail "${path} is mounted from the '${stage}' stage, as the table says" \
@@ -627,7 +627,7 @@ for family in libnvpair libzfs zfs-; do
         _fail "the userspace family ${family}* the Symptom names is in ZFS_RPMS" \
             "zfs.sh installs no RPM matching that prefix"
     fi
-    if grep "zfs/${family}" <<<"${zfs_rpms}" | grep -q 'KERNEL'; then
+    if grep "zfs/${family}" <<<"${zfs_rpms}" | grep 'KERNEL' >/dev/null; then
         _fail "and is not kernel-versioned, which is why it resolves" \
             "${family}* carries \${KERNEL}, so the Symptom's signature is wrong"
     else

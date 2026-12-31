@@ -64,6 +64,57 @@ else
     printf '  skip shellcheck (not installed)\n'
 fi
 
+# --- no pipe into a grep that stops reading early -----------------------------
+#
+# `grep -q`, `-m` and `-L` exit at the first match. A command still writing into
+# that pipe is then killed by SIGPIPE, and under `set -o pipefail` the pipeline
+# reports failure although grep matched. It depends on timing, so a test written
+# that way is red now and then on unchanged code. `| grep PATTERN >/dev/null`
+# reads to the end and has no such race; `grep -q PATTERN <<<"${text}"` has no
+# pipe at all. shellcheck reports this as SC2337, but only in releases newer
+# than the one CI installs, so it is checked here.
+#
+# Prints LINE:TEXT for each hit. A line ending in `|` is joined to the next, and
+# `||` is not a pipe.
+early_exit_greps() {
+    awk '
+        /^[[:space:]]*#/ { next }
+        { if (joined == "") start = NR; joined = joined $0 }
+        /[^|]\|[[:space:]]*$/ { next }
+        {
+            if (joined ~ /[^|]\|[[:space:]]*grep([[:space:]]+-[^[:space:]]+)*[[:space:]]+(-[A-Za-z]*[qmL]|--(quiet|silent|max-count|files-without-match))/)
+                print start ":" joined
+            joined = ""
+        }
+    ' "$1"
+}
+
+grep_rows="$(mktemp)"
+trap 'rm -f "${grep_rows}"' EXIT
+pipe='|'
+while IFS=$'\t' read -r want row; do
+    printf '%b\n' "${row}" >"${grep_rows}"
+    got="allowed"
+    [[ -n "$(early_exit_greps "${grep_rows}")" ]] && got="found"
+    assert_eq "early-exit grep scan: ${row}" "${want}" "${got}"
+done <<ROWS
+found	cmd ${pipe} grep -q x
+found	cmd ${pipe} grep -vqF x
+found	cmd ${pipe} grep -i -m1 x
+found	cmd ${pipe} grep --quiet x
+found	cmd ${pipe}\\n    grep -qF x
+allowed	cmd ${pipe} grep x >/dev/null
+allowed	grep -q x <<<"\${text}"
+allowed	cmd ${pipe}${pipe} grep -q x file
+allowed	cmd ${pipe}${pipe}\\n    grep -q x file
+allowed	# cmd ${pipe} grep -q x
+ROWS
+
+for script in "${scripts[@]}"; do
+    rel="${script#"${REPO_ROOT}"/}"
+    assert_eq "no pipe into an early-exit grep in ${rel}" "" "$(early_exit_greps "${script}")"
+done
+
 # --- the filename is load-bearing, so assert that it is ---------------------
 #
 # Everything above selects with `-name '*.sh'`, and that is not the only place

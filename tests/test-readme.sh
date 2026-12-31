@@ -672,7 +672,7 @@ assert_contains "the post-rebase checks warn against zpool upgrade while rollbac
     "${rebase_prose}" 'Do not run zpool upgrade while you may still want to roll back'
 
 for page in "${README_MD}" "${REPO_ROOT}/docs/strategy.md"; do
-    if tr '\n' ' ' <"${page}" | grep -qE 'Aurora[[:space:]]+is[[:space:]]+(removing|dropping)'; then
+    if tr '\n' ' ' <"${page}" | grep -E 'Aurora[[:space:]]+is[[:space:]]+(removing|dropping)' >/dev/null; then
         _fail "$(basename "${page}") describes the upstream ZFS removal as done" \
             "it still says Aurora is removing or dropping ZFS"
     else

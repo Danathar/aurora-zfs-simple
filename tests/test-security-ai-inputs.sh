@@ -86,7 +86,7 @@ mapfile -t FOUND < <(
     cd "${REPO_ROOT}" &&
         git ls-files -- 'ci/*' '.github/workflows/*' |
         while IFS= read -r file; do
-            if grep -v '^[[:space:]]*#' "${file}" | grep -qE '\.(Labels|Config)\b'; then
+            if grep -v '^[[:space:]]*#' "${file}" | grep -E '\.(Labels|Config)\b' >/dev/null; then
                 printf '%s\n' "${file}"
             fi
         done | LC_ALL=C sort
