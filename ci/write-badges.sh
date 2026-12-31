@@ -93,6 +93,13 @@ from_ref() {
   # The Containerfile interpolates the same ARG this script already resolved.
   ref="${ref//\$\{FEDORA_VERSION\}/${FEDORA_VERSION}}"
   ref="${ref//\$FEDORA_VERSION/${FEDORA_VERSION}}"
+  # The published image's akmods labels name each input as name:tag@digest, and
+  # the README offers that value as a pin. buildah builds from it; skopeo
+  # refuses a tag and a digest together. The build uses the digest, so inspect
+  # that.
+  if [[ "$ref" =~ ^(.+):[^:/@]+(@.+)$ ]]; then
+    ref="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  fi
   printf '%s' "$ref"
 }
 
