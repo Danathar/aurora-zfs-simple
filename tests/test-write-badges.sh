@@ -313,6 +313,30 @@ assert_contains "a pinned akmods FROM line is inspected as pinned" \
 assert_eq "a mixed-stream pin that shares one kernel reads in sync" \
     "in sync (7.1.3-200)" "$(jq -r '.message' <"${case_dir}/out/akmods-badge.json")"
 
+new_case digest-pinned-from-line
+# README.md offers the akmods label values, name:tag@digest, as pins. skopeo
+# refuses a reference carrying both ("Docker references with both a tag and
+# digest are currently not supported"), and the stub answers only for the
+# digest, so asking with the tag still on leaves the badge at its old value.
+# The second ref has a registry port and no tag, so its colon is not a tag's.
+AKMODS_DIGEST="sha256:$(printf 'b%.0s' {1..64})"
+ZFS_DIGEST="sha256:$(printf 'c%.0s' {1..64})"
+write_containerfile <<EOF
+ARG FEDORA_VERSION=44
+FROM ghcr.io/ublue-os/akmods:coreos-stable-44-x86_64@${AKMODS_DIGEST} AS akmods
+FROM localhost:5000/akmods-zfs@${ZFS_DIGEST} AS akmods-zfs
+EOF
+stub_kernel "ghcr.io/ublue-os/akmods@${AKMODS_DIGEST}" '7.1.3-200.fc44.x86_64'
+stub_kernel "localhost:5000/akmods-zfs@${ZFS_DIGEST}" '7.1.3-200.fc44.x86_64'
+stub_created "${LATEST_REF}" "$(days_ago 0)T06:00:00Z"
+run_badges IMAGE_REF="${LATEST_REF}"
+assert_contains "a FROM line with a tag and a digest is inspected by digest" \
+    "${STDOUT}" "akmods ref:     ghcr.io/ublue-os/akmods@${AKMODS_DIGEST}"
+assert_contains "a FROM line with a digest and no tag is inspected as written" \
+    "${STDOUT}" "akmods-zfs ref: localhost:5000/akmods-zfs@${ZFS_DIGEST}"
+assert_eq "a digest pin updates the badge" \
+    "in sync (7.1.3-200)" "$(jq -r '.message' <"${case_dir}/out/akmods-badge.json")"
+
 new_case stage-absent
 write_containerfile <<'EOF'
 ARG FEDORA_VERSION=44
