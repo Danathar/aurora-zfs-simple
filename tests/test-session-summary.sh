@@ -255,11 +255,11 @@ fi
 
 # --- 4. "docs/ is in build.yml's paths-ignore" ------------------------------
 #
-# The claim is why a docs-only branch can show no checks at all, which is the
+# The claim is why a docs-only pull request shows no image build, which is the
 # difference between "CI is broken" and "CI was not asked". Every trigger that
 # filters paths has to still ignore docs/ for that to hold; one that stopped
-# would make the summary's reassurance wrong in the direction that costs an
-# agent a diagnosis.
+# would make the summary wrong in the direction that costs an agent a
+# diagnosis.
 
 if ! "${WORKFLOW_PYTHON}" -c 'import yaml' >/dev/null 2>&1; then
     _fail "reading build.yml requires Python 3 with PyYAML" \
@@ -306,7 +306,7 @@ mapfile -t FILTERED_TRIGGERS < <(
 if [[ "${#FILTERED_TRIGGERS[@]}" -eq 0 ]]; then
     _fail "build.yml still filters any trigger by path" \
         "no trigger carries paths-ignore; a docs-only branch would now run the build," \
-        "and the summary tells a reader to expect no checks"
+        "and the summary tells a reader to expect no image build"
 else
     for trigger in "${FILTERED_TRIGGERS[@]}"; do
         ignored="$(jq -r --arg t "${trigger}" '.on[$t]["paths-ignore"][]' <"${BUILD_JSON}")"

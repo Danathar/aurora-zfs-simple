@@ -94,12 +94,9 @@ inside it, and publishes and signs nothing.
 ## One gotcha about CI
 
 `build.yml` sets `paths-ignore` for `README.md` and `docs/**`. A pull request
-touching *only* those paths therefore starts no run at all, so the shell suite
-does not execute — including on the changes most likely to introduce doc
-drift.
-
-Touching one non-ignored file is enough to get a run. If your change is purely
-prose, run `./tests/run-tests.sh` locally and say so in the PR.
+touching *only* those paths starts no `Build container image` run, but
+`.github/workflows/coverage-gate.yml` runs the shell suite on it, as the
+`Shell tests` check. No image is built for such a change.
 
 ## Style
 

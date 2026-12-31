@@ -10,7 +10,7 @@ agent will act on it.
 
 ---
 
-**Last updated:** 2026-10-08
+**Last updated:** 2026-12-31
 
 ## Where things stand
 
@@ -24,8 +24,9 @@ reason belongs in `AGENTS.md`'s incident log, not here.
 
 Nothing is currently in flight.
 
-`docs/` is in `build.yml`'s `paths-ignore`, so a docs-only branch may show no
-checks at all. That is the workflow config, not a failure.
+`docs/` is in `build.yml`'s `paths-ignore`, so a docs-only pull request starts no
+`Build container image` run. `coverage-gate.yml` still runs the shell suite on
+it, as the `Shell tests` check.
 
 ## Open threads worth knowing about
 

@@ -38,7 +38,8 @@
 #     in the Containerfile, and every publishing or signing step gated off pull
 #     requests;
 #   * the CI gotcha's `paths-ignore` list against build.yml's pull_request
-#     trigger, both ways;
+#     trigger, both ways, and its claim that coverage-gate.yml runs the suite
+#     on those paths against that workflow's pull_request trigger and job;
 #   * the `set` rule against every tracked shell script's first `set` line,
 #     with the exceptions the page names and only those;
 #   * the tests/lib/ exemption from shebang and executable bit;
@@ -67,6 +68,7 @@ set -f
 DOC="${REPO_ROOT}/CONTRIBUTING.md"
 CONTAINERFILE="${REPO_ROOT}/Containerfile"
 BUILD_YML="${REPO_ROOT}/.github/workflows/build.yml"
+COVERAGE_GATE_YML="${REPO_ROOT}/.github/workflows/coverage-gate.yml"
 AI_FIX_YML="${REPO_ROOT}/.github/workflows/ai-fix.yml"
 RUNNER="${REPO_ROOT}/tests/run-tests.sh"
 SHELL_SYNTAX="${REPO_ROOT}/tests/test-shell-syntax.sh"
@@ -77,6 +79,7 @@ WRITE_BADGES="${REPO_ROOT}/ci/write-badges.sh"
 
 missing=0
 for required in "${DOC}" "${CONTAINERFILE}" "${BUILD_YML}" "${AI_FIX_YML}" \
+    "${COVERAGE_GATE_YML}" \
     "${RUNNER}" "${SHELL_SYNTAX}" "${POST_CHECK}" "${POST_CHECK_TEST}" \
     "${POST_CHECK_CHECKS}" "${WRITE_BADGES}"; do
     if [[ -f "${required}" ]]; then
@@ -428,6 +431,26 @@ assert_eq "the ignored paths are build.yml's pull_request paths-ignore" "${pr_ig
 assert_contains "the gotcha is about build.yml" "${gotcha}" '`build.yml` sets `paths-ignore`'
 assert_eq "the Shell tests job lives in that workflow" "Shell tests" \
     "$(workflow_query "${BUILD_YML}" 'print(wf["jobs"]["tests"]["name"])')"
+
+# The consequence, not only the list: a pull request build.yml ignores is still
+# tested, by coverage-gate.yml.
+assert_contains "the gotcha names the workflow that runs the suite instead" \
+    "${gotcha}" '`.github/workflows/coverage-gate.yml` runs the shell suite on it'
+gate_paths=$(workflow_query "${COVERAGE_GATE_YML}" '
+for path in (on.get("pull_request") or {}).get("paths", []):
+    print(path)
+' | word_set)
+for path in ${pr_ignored}; do
+    assert_contains "coverage-gate.yml's pull_request paths cover ${path}" \
+        " ${gate_paths} " " ${path} "
+done
+assert_eq "coverage-gate.yml's job is the Shell tests check" "Shell tests" \
+    "$(workflow_query "${COVERAGE_GATE_YML}" 'print(wf["jobs"]["tests"]["name"])')"
+assert_contains "and it runs the shell suite" \
+    "$(workflow_query "${COVERAGE_GATE_YML}" '
+for step in wf["jobs"]["tests"]["steps"]:
+    print(step.get("run", ""))
+')" "./tests/run-tests.sh"
 
 # --- 5. "Style": the set rule, the tests/lib exemption -------------------------
 
