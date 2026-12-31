@@ -166,7 +166,7 @@ for named in "${NAMED_TESTS[@]}"; do
     reads=""
     for control in "${CONTROLS[@]}"; do
         if grep -v '^[[:space:]]*#' "${REPO_ROOT}/${named}" 2>/dev/null |
-            grep -qF "${control}"; then
+            grep -F "${control}" >/dev/null; then
             reads="${control}"
             break
         fi

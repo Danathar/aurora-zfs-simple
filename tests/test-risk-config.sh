@@ -203,7 +203,7 @@ done
 assert_eq "a change spanning tiers takes the highest, as the document says" \
     "true" "$(jq -r '.highest_tier_wins' "${CONFIG}")"
 assert_eq "the document states that rule" \
-    "yes" "$(tr '\n' ' ' <"${DOC}" | tr -s '[:space:]' ' ' | grep -qF 'it takes the highest tier it touches' && echo yes || echo no)"
+    "yes" "$(tr '\n' ' ' <"${DOC}" | tr -s '[:space:]' ' ' | grep -F 'it takes the highest tier it touches' >/dev/null && echo yes || echo no)"
 
 # --- the config's own tier --------------------------------------------------
 #
@@ -214,7 +214,7 @@ config_tier=''
 while IFS= read -r tier; do
     mapfile -t specs < <(jq -r --argjson t "${tier}" \
         '.tiers[] | select(.tier == $t) | .paths[] | if endswith("/") then . + "**" else . end | ":(glob)" + .' "${CONFIG}")
-    if git -C "${REPO_ROOT}" ls-files -- "${specs[@]}" | grep -qxF -- "${CONFIG_REL}"; then
+    if git -C "${REPO_ROOT}" ls-files -- "${specs[@]}" | grep -xF -- "${CONFIG_REL}" >/dev/null; then
         if [[ -z "${config_tier}" || "${tier}" -gt "${config_tier}" ]]; then
             config_tier="${tier}"
         fi

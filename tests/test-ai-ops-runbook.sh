@@ -443,7 +443,7 @@ require_nonempty "the signature line the agent-audit row names" "${signature}" &
 audit_input="$(sed -nE 's/.*the window hit the cap, or `([a-z_]+)` was malformed.*/\1/p' <<<"${DOC_FLAT}")"
 require_nonempty "the agent-audit input the row names" "${audit_input}" &&
     if awk '/^  workflow_dispatch:/ { inside = 1; next } inside && /^  [a-z]/ { exit } inside' "${AGENT_AUDIT}" |
-        grep -qE "^      ${audit_input}:"; then
+        grep -E "^      ${audit_input}:" >/dev/null; then
         _pass "agent-audit.yml takes the input '${audit_input}'"
     else
         _fail "agent-audit.yml takes the input '${audit_input}'" "no such input under workflow_dispatch"
