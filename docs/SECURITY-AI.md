@@ -420,8 +420,15 @@ the command name alone would have looked fine:
   assignment on a function call, or on `eval`, `exit`, `source`, `.`,
   `mapfile` or `readarray`, also behind `command` or `builtin`, is refused
   too, since the trap can fire while it is in place. A change that comes after the last call or after the loop
-  (`for i in 1 2; do git log -1; done; cd /tmp`) is unaffected. What a `trap`
-  action itself changes (`trap 'cd /tmp' DEBUG`) is not read.
+  (`for i in 1 2; do git log -1; done; cd /tmp`) is unaffected.
+- **a trap that fires between commands.** A `DEBUG`, `ERR`, `RETURN` or `CHLD`
+  trap runs its action in the middle of the string, so what it changes reaches
+  the commands below it: `trap 'cd /tmp' DEBUG; git diff -- a .env` prints the
+  `.env` in `/tmp`. When the string names git or an allow-listed command, the
+  action is read with a git command after it, and refused if that is. Where the
+  trap stands is not read, so one below the last git counts too. What the action
+  of a trap for any other signal changes (`trap 'cd /tmp' EXIT`) is not read,
+  since it runs at exit or when the signal arrives.
 - **an extglob pattern standing in for a path.** With `extglob` on (Fedora's
   bash-completion turns it on), bash replaces `@(.env)` — and `+(...)`,
   `?(...)`, `*(...)` and `!(...)` — with the files it matches before the

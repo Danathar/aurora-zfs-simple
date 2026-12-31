@@ -5201,6 +5201,34 @@ corpus_row allow "5 later: an assignment on a program, with a trap" \
 corpus_row allow "5 later: an assignment on a call, with a harmless trap" \
     "trap 'echo bye' EXIT; f() { echo hi; }; git log -1; FOO=1 f"
 
+# A trap that fires between the commands changes what the later ones see.
+corpus_row refuse "5 midline: a lower-case name after --" \
+    "trap -- 'cd /tmp' debug; git diff -- a .env"
+corpus_row refuse "5 midline: ERR as the second signal" \
+    "trap 'cd /tmp' EXIT ERR; false; git diff -- a .env"
+corpus_row refuse "5 midline: builtin trap" \
+    "builtin trap 'cd /tmp' DEBUG; git diff -- a .env"
+corpus_row refuse "5 midline: CHLD by its number on Linux" \
+    "trap 'cd /tmp' 17; /bin/true; git diff -- a .env"
+corpus_row refuse "5 midline: an assignment to HOME" \
+    "trap 'HOME=planted' DEBUG; git log -p"
+corpus_row refuse "5 midline: an export read by gh" \
+    "trap 'export GH_HOST=other' DEBUG; gh pr list"
+corpus_row refuse "5 midline: a trap set in a function" \
+    "f() { trap 'cd /tmp' DEBUG; }; f; git diff -- a .env"
+corpus_row refuse "5 midline: a signal list in braces" \
+    "trap 'cd /tmp' {DEBUG,ERR}; git diff -- a .env"
+corpus_row refuse "5 midline: the second of two traps" \
+    "trap 'echo hi' DEBUG; trap 'cd /tmp' ERR; false; git diff -- a .env"
+corpus_row refuse "5 midline: a cd before shellcheck" \
+    "trap 'cd /tmp' DEBUG; shellcheck a.sh"
+corpus_row allow "5 midline: an action that changes nothing" \
+    "trap 'echo failed' ERR; git diff HEAD"
+corpus_row allow "5 midline: a cd at exit" "trap 'cd /tmp' EXIT; git log -1"
+corpus_row allow "5 midline: no checked command" "trap 'cd /tmp' DEBUG; ls"
+corpus_row allow "5 midline: cleanup at exit" "trap 'rm -f x' EXIT INT TERM; git log -1"
+corpus_row allow "5 midline: a trap being reset" "trap - DEBUG; git log -1"
+
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
 corpus_refused=0
@@ -5810,6 +5838,10 @@ mutation "reading code that runs later as after a cd" \
 mutation "reading code that runs later as after an export" \
     "((later_env)) && later_read 'export exported; '" ':' \
     "trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=/tmp/prog"
+# shellcheck disable=SC2016 # the find string is the hook's own source text
+mutation "reading the action of a trap that fires between commands" \
+    '[[ -n "${midline_text}" ]] &&' 'false &&' \
+    "trap 'cd /tmp' DEBUG; git diff -- a .env"
 
 HOOK_SRC="$(cat "${REPO_ROOT}/.claude/hooks/gate-git-diff.sh")"
 MUTANT="${WORK}/gate-mutant.sh"

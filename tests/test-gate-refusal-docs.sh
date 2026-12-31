@@ -125,6 +125,15 @@ text handed to a shell.|TEXT_ESCAPE_MSG|what the shell reads cannot be worked ou
 EOF
 )"
 
+# Refusals of a second reading: the hook prints the named message and then the
+# reason that reading gave, so these are matched on the message as a prefix.
+# lead | *_MSG | needle in that bullet | command
+REREAD="$(
+    cat <<'EOF'
+a trap that fires between commands.|MIDLINE_TRAP_MSG|`trap 'cd /tmp' DEBUG; git diff -- a .env`|trap 'cd /tmp' DEBUG; git diff -- a .env
+EOF
+)"
+
 # lead | needle in that bullet | command the page says the hook lets through
 ALLOWED="$(
     cat <<'EOF'
@@ -223,7 +232,7 @@ require_nonempty "the list's bullets" "${BULLETS}"
 
 assert_eq "every bullet on the page has a manifest row, and every manifest lead is a bullet" \
     "$(cut -f1 <<<"${BULLETS}" | as_set)" \
-    "$(printf '%s\n%s\n' "${REFUSED}" "${ALLOWED}" | cut -d'|' -f1 | as_set)"
+    "$(printf '%s\n%s\n%s\n' "${REFUSED}" "${REREAD}" "${ALLOWED}" | cut -d'|' -f1 | as_set)"
 
 bullet_text() {
     awk -F'\t' -v want="$1" '$1 == want { print $2 }' <<<"${BULLETS}"
@@ -246,7 +255,7 @@ while IFS= read -r name; do
     fi
 done <<<"${HOOK_MSGS}"
 
-LISTED_MSGS="$(cut -d'|' -f2 <<<"${REFUSED}" | as_set)"
+LISTED_MSGS="$(printf '%s\n%s\n' "${REFUSED}" "${REREAD}" | cut -d'|' -f2 | as_set)"
 assert_eq "every *_MSG the hook defines is described by a bullet or named in NOT_LISTED" \
     "${HOOK_MSGS}" \
     "$(printf '%s\n' "${LISTED_MSGS}" "${NOT_LISTED// /$'\n'}" | as_set)"
@@ -265,6 +274,17 @@ while IFS='|' read -r lead msg needle command; do
             "exit ${hook_rc}, stderr: ${hook_err:0:120}"
     fi
 done <<<"${REFUSED}"
+
+while IFS='|' read -r lead msg needle command; do
+    assert_contains "bullet '${lead}' names ${needle}" "$(bullet_text "${lead}")" "${needle}"
+    run_hook "${command}"
+    if [[ "${hook_rc}" -eq 2 && "${hook_err}" == "${!msg-} blocked:"* ]]; then
+        _pass "the hook refuses '${command}' with ${msg} and a reason"
+    else
+        _fail "the hook refuses '${command}' with ${msg} and a reason" \
+            "exit ${hook_rc}, stderr: ${hook_err:0:120}"
+    fi
+done <<<"${REREAD}"
 
 # --- 4. each spelling the page says is unaffected ----------------------------
 
