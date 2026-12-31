@@ -5234,6 +5234,16 @@ corpus_row allow "5 midline: a cd at exit" "trap 'cd /tmp' EXIT; git log -1"
 corpus_row allow "5 midline: no checked command" "trap 'cd /tmp' DEBUG; ls"
 corpus_row allow "5 midline: cleanup at exit" "trap 'rm -f x' EXIT INT TERM; git log -1"
 corpus_row allow "5 midline: a trap being reset" "trap - DEBUG; git log -1"
+corpus_row allow "5 midline: a trap in here-document text" \
+    $'cat <<\'E\'\ntrap \'cd /tmp\' DEBUG\nE\ngit log -1'
+corpus_row allow "5 midline: braces belong to the earlier trap" \
+    "trap 'echo hi' {DEBUG,ERR}; trap 'cd /tmp' EXIT; git log -1"
+corpus_row allow "5 midline: a signal name in the next command" \
+    "trap 'cd /tmp' EXIT; echo debug; git log -1"
+corpus_row allow "5 midline: a redirect target named like a signal" \
+    "trap 'cd /tmp' EXIT >err; git log -1"
+corpus_row allow "5 midline: one action for two signals is read once" \
+    "trap 'cd tests' DEBUG ERR; git log -1"
 
 # The table, driven. One loop, so a new shape is one row above and nothing
 # here.
