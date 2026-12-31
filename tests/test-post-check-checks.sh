@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Tests for five of the seven check_* stages of build_files/post-check.sh:
+# Tests for six of the seven check_* stages of build_files/post-check.sh:
 # check_kernel_tree and check_zfs_packages, which decide purely from what
-# rpm(1) and find(1) report, and check_zfs_modules, check_module_signatures and
-# check_initramfs, which read files only the finished image has through
-# require_file and require_glob.
+# rpm(1) and find(1) report, and check_zfs_modules, check_module_signatures,
+# check_zfs_userspace and check_initramfs, which read files only the finished
+# image has.
 #
 # tests/test-post-check.sh drives the small require_*/verify_* helpers one call
 # at a time with a stub that ignores its arguments. The stages above them are a
@@ -14,12 +14,12 @@
 # every query identically cannot show any of that, so this file backs rpm with a
 # small text database instead and lets the real queries run against it.
 #
-# The three file-reading stages are reached by pointing require_file and
+# The four file-reading stages are reached by pointing require_file and
 # require_glob at a scratch root (see run_check and stage_case); the real
-# helpers still do the checking. The remaining two are not run here.
-# check_zfs_userspace greps /usr/lib/modules-load.d/zfs.conf directly rather
-# than through a helper, so no root can be put under it without changing the
-# script; check_rpm_payloads is one call to verify_rpm_payload, and
+# helpers still do the checking. check_zfs_userspace also looks commands up with
+# `command -v` and greps /usr/lib/modules-load.d/zfs.conf itself, so run_check
+# points those two at the same root. The remaining stage is not run here:
+# check_rpm_payloads is one call to verify_rpm_payload, and
 # tests/test-post-check.sh covers it by asserting that call's argument.
 #
 # The last section is static: it reads the package names these two stages
@@ -163,6 +163,9 @@ rpmdb() { cat >"${case_dir}/rpmdb"; }
 # STAGE_KERNEL as check_kernel_tree would have left it. The wrappers call the
 # real helpers with the prefixed path, so what is checked and what a failure
 # says are still post-check.sh's own; the stage under test builds the path.
+# `command -v NAME` then answers for STAGE_ROOT/usr/bin, never for the host, so
+# a host with its own zpool cannot hide a missing one; and grep reads an absolute
+# /usr/lib path from the same root.
 run_check() {
     OUTPUT="$(
         PATH="${case_dir}/bin:${PATH}" STAGE_ROOT="${STAGE_ROOT}" STAGE_KERNEL="${STAGE_KERNEL}" bash -c '
@@ -173,6 +176,19 @@ run_check() {
                 eval "real_$(declare -f require_glob)"
                 require_file() { real_require_file "${STAGE_ROOT}$1"; }
                 require_glob() { real_require_glob "$1" "${STAGE_ROOT}$2"; }
+                command() {
+                    if [[ "$1" != -v ]]; then
+                        builtin command "$@"
+                    elif [[ -e "${STAGE_ROOT}/usr/bin/$2" ]]; then
+                        printf "/usr/bin/%s\n" "$2"
+                    else
+                        return 1
+                    fi
+                }
+                # By path, not `builtin command grep`: under set -e that ends the
+                # shell on a no-match even when the caller tests the result.
+                real_grep="$(type -P grep)"
+                grep() { "${real_grep}" "${@/#\/usr\/lib\//${STAGE_ROOT}/usr/lib/}"; }
                 KERNEL="${STAGE_KERNEL}"
             fi
             "$@"
@@ -505,16 +521,17 @@ assert_contains "and fails on the first required package, not on the version cou
     "${OUTPUT}" "required RPM is not installed: zfs"
 
 # ---------------------------------------------------------------------------
-# check_zfs_modules, check_module_signatures and check_initramfs
+# check_zfs_modules, check_module_signatures, check_zfs_userspace and
+# check_initramfs
 # ---------------------------------------------------------------------------
 #
-# These three stages read files the finished image has and a host does not:
+# These four stages read files the finished image has and a host does not:
 # the module tree under /usr/lib/modules/KERNEL, its initramfs.img, and the
-# certificate at /etc/pki/akmods/certs/akmods-ublue.der. Every one of those
-# reads goes through require_file or require_glob, so run_check can point the
-# two helpers at a scratch root (stage_case below) and the real helpers still
-# do the checking -- only the leading directory changes. The commands the
-# stages call (depmod, modinfo, lsinitrd, openssl) are stubs on PATH.
+# certificate at /etc/pki/akmods/certs/akmods-ublue.der, and the commands, units
+# and config the ZFS packages install. run_check points every one of those reads
+# at a scratch root (stage_case below) and the real helpers still do the
+# checking -- only the leading directory changes. The commands the stages call
+# (depmod, modinfo, lsinitrd, openssl, ldd) are stubs on PATH.
 #
 # What these cases are for is each stage's failure branches. A real image build
 # runs every stage, but only on an image that passes, so a guard deleted from
@@ -598,7 +615,7 @@ STUB
 cert_answer() { cat >"${case_dir}/openssl.$1.out"; }
 
 # A fresh case whose stages read from a scratch root. Stubs are installed for
-# every command the three stages call; each case then lays down only the files
+# every command the four stages call; each case then lays down only the files
 # and answers it needs.
 stage_case() {
     new_case "$1"
@@ -613,6 +630,11 @@ cat "$(dirname "$0")/../lsinitrd.out"
 STUB
     chmod +x "${case_dir}/bin/lsinitrd"
     : >"${case_dir}/lsinitrd.out"
+    cat >"${case_dir}/bin/ldd" <<'STUB'
+#!/usr/bin/env bash
+cat "$(dirname "$0")/../ldd.$(basename "$1").out"
+STUB
+    chmod +x "${case_dir}/bin/ldd"
     stub_stage_modinfo
     stub_openssl
 }
@@ -867,6 +889,81 @@ run_check check_module_signatures
 assert_eq "zfs signed by another key fails" 1 "${STATUS}"
 assert_contains "the failure names zfs" \
     "${OUTPUT}" "zfs is signed by key 176E3CE672DA64B6F4272F7392F5A46F3CCE8636"
+
+# --- check_zfs_userspace ----------------------------------------------------
+
+USERSPACE_COMMANDS=(zfs zpool zdb zed)
+USERSPACE_FILES=(
+    usr/lib/modules-load.d/zfs.conf
+    usr/lib/systemd/system-generators/zfs-mount-generator
+    usr/lib/systemd/system/zfs-import.target
+    usr/lib/systemd/system/zfs-import-cache.service
+    usr/lib/systemd/system/zfs-import-scan.service
+    usr/lib/systemd/system/zfs-mount.service
+    usr/lib/systemd/system/zfs-zed.service
+    usr/lib/udev/rules.d/90-zfs.rules
+)
+
+# Everything the stage asks for, as the finished image carries it.
+coherent_userspace() {
+    local item
+    for item in "${USERSPACE_COMMANDS[@]}"; do root_file "usr/bin/${item}"; done
+    for item in "${USERSPACE_FILES[@]}"; do root_file "${item}"; done
+    printf 'zfs\n' >"${STAGE_ROOT}/usr/lib/modules-load.d/zfs.conf"
+    for item in zfs zpool; do
+        printf '\tlibzfs.so.6 => /lib64/libzfs.so.6 (0x00007f0000000000)\n' >"${case_dir}/ldd.${item}.out"
+    done
+}
+
+stage_case userspace-coherent
+coherent_userspace
+run_check check_zfs_userspace
+assert_eq "every command, unit and config file present passes" 0 "${STATUS}"
+assert_contains "the stage announces itself in the build log" \
+    "${OUTPUT}" "post-check: checking ZFS userspace and integration files"
+
+# One missing piece at a time. An image without zfs-import-cache.service, say,
+# builds and boots, and then comes up with no pool imported.
+for missing in "${USERSPACE_COMMANDS[@]}"; do
+    stage_case "userspace-without-${missing}"
+    coherent_userspace
+    rm "${STAGE_ROOT}/usr/bin/${missing}"
+    run_check check_zfs_userspace
+    assert_eq "an image without the ${missing} command fails" 1 "${STATUS}"
+    assert_contains "the failure names ${missing}" \
+        "${OUTPUT}" "required command not found: ${missing}"
+done
+
+for missing in "${USERSPACE_FILES[@]}"; do
+    stage_case "userspace-without-$(basename "${missing}")"
+    coherent_userspace
+    rm "${STAGE_ROOT}/${missing}"
+    run_check check_zfs_userspace
+    assert_eq "an image without /${missing} fails" 1 "${STATUS}"
+    assert_contains "the failure names $(basename "${missing}")" \
+        "${OUTPUT}" "required file not found: ${STAGE_ROOT}/${missing}"
+done
+
+for broken in zfs zpool; do
+    stage_case "userspace-${broken}-unresolved-library"
+    coherent_userspace
+    printf '\tlibzfs.so.6 => not found\n' >"${case_dir}/ldd.${broken}.out"
+    run_check check_zfs_userspace
+    assert_eq "a ${broken} with a missing shared library fails" 1 "${STATUS}"
+    assert_contains "the failure names ${broken}" \
+        "${OUTPUT}" "unresolved shared library dependency for /usr/bin/${broken}"
+done
+
+# The file has to load the zfs module, not merely exist or mention it.
+for content in "" "# zfs" "zfs-fuse"; do
+    stage_case userspace-modules-load-content
+    coherent_userspace
+    printf '%s\n' "${content}" >"${STAGE_ROOT}/usr/lib/modules-load.d/zfs.conf"
+    run_check check_zfs_userspace
+    assert_eq "a zfs.conf holding '${content}' fails" 1 "${STATUS}"
+    assert_contains "the failure says what the file must contain" \
+        "${OUTPUT}" "/usr/lib/modules-load.d/zfs.conf does not contain exactly 'zfs'"
+done
 
 # --- check_initramfs --------------------------------------------------------
 
