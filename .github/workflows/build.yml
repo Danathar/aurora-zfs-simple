@@ -235,21 +235,22 @@ jobs:
       # any ghcr.io/ublue-os image that Universal Blue's key did not sign.
       # Images from anywhere else keep the runner's accept-anything default.
       #
-      # ci/ublue-os-cosign.pub is a copy of
+      # ci/ublue-os.pub is a copy of
       # https://github.com/ublue-os/aurora/blob/main/cosign.pub. If they rotate
       # it, this build fails until the copy is updated.
       #
       # A policy buildah does not read would pass everything in silence. So the
-      # step first names a key that did not sign the base image (this
-      # repository's own cosign.pub) and requires the pull to be refused. The
-      # refusal comes before any layer is downloaded.
-      - name: Require Universal Blue's signature on its images
+      # step first names a key made on the spot, which cannot have signed the
+      # base image, and requires the pull to be refused. The refusal comes
+      # before any layer is downloaded.
+      #
+      # cosign stores signatures in the registry next to the image; buildah
+      # looks for them there only where use-sigstore-attachments is on.
+      - name: Require Universal Blue's key on its images
         run: |
           set -euo pipefail
           conf="${HOME}/.config/containers"
           mkdir -p "${conf}/registries.d"
-          # cosign stores signatures in the registry next to the image; buildah
-          # looks for them there only where this is turned on.
           printf 'docker:\n  ghcr.io/ublue-os:\n    use-sigstore-attachments: true\n' \
             > "${conf}/registries.d/ublue-os.yaml"
 
@@ -265,7 +266,9 @@ jobs:
           }
 
           base="$(sed -n 's/^ARG AURORA_IMAGE=//p' Containerfile):$(sed -n 's/^ARG AURORA_TAG=//p' Containerfile)"
-          require_key "${GITHUB_WORKSPACE}/cosign.pub"
+          openssl ecparam -name prime256v1 -genkey -noout |
+            openssl ec -pubout -out "${conf}/unrelated.pub"
+          require_key "${conf}/unrelated.pub"
           if output="$(buildah pull "${base}" 2>&1)"; then
             echo "buildah pulled ${base} although the policy named a key that did not sign it; upstream signatures are not being checked" >&2
             exit 1
@@ -277,7 +280,7 @@ jobs:
           fi
           echo "buildah refuses ${base} under the wrong key"
 
-          require_key "${GITHUB_WORKSPACE}/ci/ublue-os-cosign.pub"
+          require_key "${GITHUB_WORKSPACE}/ci/ublue-os.pub"
 
       - name: Build Image
         id: build_image

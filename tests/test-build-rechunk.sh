@@ -6,7 +6,7 @@
 #
 #   Update Podman                             cross-release toolchain pin
 #   Move container storage to the large disk   relocates podman's store to /mnt
-#   Require Universal Blue's signature ...     the pull policy for the build
+#   Require Universal Blue's key ...           the pull policy for the build
 #   Rechunk Image with Chunkah                 the rechunk itself
 #
 # tests/README.md's own "Not covered" section named these as executed by
@@ -858,7 +858,7 @@ assert_not_contains "two installed kernels never start the chunkah container" \
 rm -f "${ARCHIVE}"
 
 # =============================================================================
-# D. "Require Universal Blue's signature on its images"
+# D. "Require Universal Blue's key on its images"
 # =============================================================================
 #
 # This step writes the policy `Build Image` pulls under. Every way it can be
@@ -867,11 +867,11 @@ rm -f "${ARCHIVE}"
 # body is run against a `buildah` that keeps a copy of the policy it was called
 # under, and both the refusal it demands and the policy it leaves are read.
 
-SIGNATURE_STEP="Require Universal Blue's signature on its images"
+SIGNATURE_STEP="Require Universal Blue's key on its images"
 REQUIRE_SIGNATURE="${TMP_ROOT}/require-signature.sh"
 extract "${REQUIRE_SIGNATURE}" "${SIGNATURE_STEP}" 'sigstoreSigned'
 
-UPSTREAM_KEY="${REPO_ROOT}/ci/ublue-os-cosign.pub"
+UPSTREAM_KEY="${REPO_ROOT}/ci/ublue-os.pub"
 BASE_IMAGE="$(sed -n 's/^ARG AURORA_IMAGE=//p' "${REPO_ROOT}/Containerfile"):$(sed -n 's/^ARG AURORA_TAG=//p' "${REPO_ROOT}/Containerfile")"
 
 # run_require_signature <case dir> <buildah exit status> <buildah stderr>
@@ -884,6 +884,7 @@ run_require_signature() {
 dir=${dir@Q}
 printf '%s\n' "\$*" >>"\${dir}/calls"
 cp "\${HOME}/.config/containers/policy.json" "\${dir}/probe-policy.json"
+cp "\$(jq -r '.transports.docker["ghcr.io/ublue-os"][0].keyPath' "\${dir}/probe-policy.json")" "\${dir}/probe.pub"
 printf '%s\n' ${message@Q} >&2
 exit ${status}
 PY
@@ -911,8 +912,13 @@ assert_eq "a pull refused under the wrong key lets the build go on" \
     "0" "$(cat "${refused_dir}/status")"
 assert_eq "the refused pull is of the base image the Containerfile names" \
     "pull ${BASE_IMAGE}" "$(calls_of "${refused_dir}/calls")"
-assert_eq "it is tried under this repository's key, which did not sign that image" \
-    "${REPO_ROOT}/cosign.pub" "$(policy_key "${refused_dir}/probe-policy.json")"
+assert_eq "it is tried under a key made on the spot, which did not sign that image" \
+    "${refused_dir}/home/.config/containers/unrelated.pub" \
+    "$(policy_key "${refused_dir}/probe-policy.json")"
+assert_contains "and that key is a real public key, not an empty file" \
+    "$(cat "${refused_dir}/probe.pub")" "BEGIN PUBLIC KEY"
+assert_not_contains "and not Universal Blue's" \
+    "$(cat "${refused_dir}/probe.pub")" "$(sed -n 2p "${UPSTREAM_KEY}")"
 assert_eq "the build is left with Universal Blue's key" \
     "${UPSTREAM_KEY}" "$(policy_key "${refused_policy}")"
 assert_eq "the two policies differ in nothing but the key" \
@@ -959,7 +965,7 @@ assert_eq "every image the Containerfile pulls is under the scope the policy cov
 
 # The key itself: Universal Blue's, as published in ublue-os/aurora and
 # ublue-os/akmods. A swapped file would make the policy trust someone else.
-assert_eq "ci/ublue-os-cosign.pub is the key Universal Blue publishes" \
+assert_eq "ci/ublue-os.pub is the key Universal Blue publishes" \
     "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHLRpBfPRYiMl9wb7s6fx47PzzNWu3zyJgXhWEvxoOgwv9CpwjbvUwR9qHxNMWkJhuGE6cjDA2hpy1I6NbA+24Q==" \
     "$(grep -v '^-----' "${UPSTREAM_KEY}" | tr -d '\n')"
 

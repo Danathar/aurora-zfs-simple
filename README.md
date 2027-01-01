@@ -238,7 +238,7 @@ build_files/kernel-akmods.sh              kernel replacement and common akmods i
 build_files/post-check.sh                 final image validation for kernel and ZFS
 build_files/zfs.sh                        ZFS RPM installation and final initramfs generation
 ci/boot-test.sh                           boots the published image in a VM and checks ZFS loaded
-ci/ublue-os-cosign.pub                    the public key Universal Blue signs the three upstream images with
+ci/ublue-os.pub                           the public key Universal Blue signs the three upstream images with
 ci/write-badges.sh                        derives the README status badge JSON
 tests/                                    shell tests and Python/PyYAML workflow checks
 tests/e2e/                                manual end-to-end image build and rechunk check
@@ -293,7 +293,7 @@ tags with `latest` last, and verifies every published tag resolves to the signed
 digest, on default-branch non-PR runs.
 
 Before building, the workflow makes every pull of a `ghcr.io/ublue-os` image
-depend on Universal Blue's signature, checked against `ci/ublue-os-cosign.pub`.
+depend on Universal Blue's signature, checked against `ci/ublue-os.pub`.
 An image that key did not sign stops the build, so nothing is published. If
 Universal Blue rotates its key, builds fail until that file is updated from
 [theirs](https://github.com/ublue-os/aurora/blob/main/cosign.pub). A local

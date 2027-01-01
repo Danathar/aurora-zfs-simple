@@ -862,7 +862,7 @@ Update Podman|name,run
 Move container storage to the large runner disk|name,run
 Get current date|id,name,run
 Image Metadata|id,name,uses,with
-Require Universal Blue's signature on its images|name,run
+Require Universal Blue's key on its images|name,run
 Build Image|id,name,uses,with
 Rechunk Image with Chunkah|env,name,run
 Login to GitHub Container Registry|if,name,uses,with
