@@ -629,6 +629,7 @@ build_push	Update Podman	PR_SAFE
 build_push	Move container storage to the large runner disk	PR_SAFE
 build_push	Get current date	PR_SAFE
 build_push	Image Metadata	PR_SAFE
+build_push	Require Universal Blue's key on its images	PR_SAFE
 build_push	Build Image	PR_SAFE
 build_push	Rechunk Image with Chunkah	PR_SAFE
 build_push	Login to GitHub Container Registry	GUARDED
