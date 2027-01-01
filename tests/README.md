@@ -48,7 +48,7 @@ when present and skipped when not.
 | `test-agent-signature.sh` | `.github/workflows/agent-signature.yml`: its `def signature:` lines held identical to `agent-audit.yml`'s, so the check before the merge and the audit after it cannot drift; the `Check the description for the signature line` step, extracted and executed with the real `jq` against descriptions with and without the line, each verdict compared with the audit's own definition, the miss an error annotation and the description never echoed; and the shape around it: `pull_request` only with its four activity types, the `if:` naming the Hive app's webhook login and the `ai-fix/` prefix, a token with no scope as the policy file records, no action, the description through `env:`, and closed key sets on the job and its step |
 | `test-status-badges.sh`     | `.github/workflows/status-badges.yml`: the `Publish badges to status branch` step, extracted and executed against a real local bare repository — the orphan first run, the no-overwrite copy, the unchanged-content no-op, the ref the push lands on and the exact `if:` that lets either badge alone publish |
 | `test-build-publish.sh`     | `.github/workflows/build.yml`: the `build_push` job's publish band — `Prepare environment`, `Propagate tags from the pushed digest`, `Verify pushed tags share one digest`, `Sign container image` and `Verify the signature as hosts read it`, extracted and executed against a file-backed fake registry with `skopeo` and `cosign` stubbed; plus the job's and every step's key set, so no `continue-on-error` or `if:` can skip or soften a step unnoticed |
-| `test-build-rechunk.sh`     | `.github/workflows/build.yml`: the `build_push` job's build band — `Update Podman`, `Move container storage to the large runner disk` and `Rechunk Image with Chunkah`, extracted and executed with `podman`, `sudo`, `apt-get` and `df` stubbed and `HOME` redirected |
+| `test-build-rechunk.sh`     | `.github/workflows/build.yml`: the `build_push` job's build band — `Update Podman`, `Move container storage to the large runner disk`, `Require Universal Blue's signature on its images` and `Rechunk Image with Chunkah`, extracted and executed with `podman`, `buildah`, `sudo`, `apt-get` and `df` stubbed and `HOME` redirected |
 | `test-labeler.sh`           | the pull request labeler: `.github/labeler.yml`'s `area/*` namespace and its globs evaluated against real repository paths, plus the `pull_request` shape that bounds `.github/workflows/labeler.yml`'s write token, with the job's `if:` that skips fork pull requests compared whole |
 | `test-renovate.sh`          | the Chunkah regex manager against every tracked file that pins a Chunkah version (derived, not listed) and the `ignorePaths` that could hide one, including a simulated release that moves the version and any digest, that every pin agrees on tag and digest, that no `packageRules` entry replayed in order turns any Chunkah update off in any pin file, the split of work between `renovate.json` and `.github/dependabot.yml`, and the cosign CLI release manager against every tracked `cosign-release:` pin, with `ignorePaths` and every `packageRules` entry replayed in order so no rule turns a cosign bump off or lets it automerge; and every release a workflow downloads (derived, not listed) read by a manager that takes its version and checksum together |
 | `test-manual-input-check.sh` | `docs/manual-input-check.md`: the manual pre-bump procedure held against the machine it describes — the artifact references and tag template against the `Containerfile`'s `FROM` lines, the copied payload paths against its bind mounts, the RPM names and `rpm --qf` query against `build_files/post-check.sh`, and the worked release example against `ARG FEDORA_VERSION` |
@@ -364,9 +364,10 @@ What it pins down:
 
 ## The rechunk and the runner's disks
 
-`test-build-rechunk.sh` covers the three `run:` bodies that come before the
+`test-build-rechunk.sh` covers four `run:` bodies that come before the
 publish band in the same job: `Update Podman`, `Move container storage to the
-large runner disk` and `Rechunk Image with Chunkah`. They are extracted from the
+large runner disk`, `Require Universal Blue's signature on its images` and
+`Rechunk Image with Chunkah`. They are extracted from the
 parsed YAML the same way, and executed with recording `podman`, `sudo`,
 `apt-get` and `df` stubs and a redirected `HOME`. The `sudo` stub records and
 returns rather than exec-ing, so running the suite writes nothing under `/etc`
@@ -374,7 +375,12 @@ or `/mnt`. `IMAGE_NAME` is not hand-written either: `Prepare environment` is run
 first and its `GITHUB_ENV` output supplies the lower-cased name the later steps
 address the image by.
 
-Two of the three fail quietly rather than loudly, which is what makes them worth
+The signature step is run against a `buildah` stub that records the policy it
+was given. The tests require a pull refused under the wrong key before the
+build may start, and Universal Blue's key in the policy afterwards. Whether the
+real `buildah` honours that policy is shown only by a real build.
+
+Two of the others fail quietly rather than loudly, which is what makes them worth
 executing:
 
 - `Update Podman` pins `crun`, `buildah`, `podman` and `skopeo` to the

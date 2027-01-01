@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 #
 # Covers the build band of .github/workflows/build.yml's `build_push` job — the
-# three `run:` bodies that prepare the runner and re-layer the built image:
+# four `run:` bodies that prepare the runner, make upstream pulls depend on a
+# signature, and re-layer the built image:
 #
 #   Update Podman                             cross-release toolchain pin
 #   Move container storage to the large disk   relocates podman's store to /mnt
+#   Require Universal Blue's signature ...     the pull policy for the build
 #   Rechunk Image with Chunkah                 the rechunk itself
 #
-# tests/README.md's own "Not covered" section names these three as executed by
+# tests/README.md's own "Not covered" section named these as executed by
 # nothing, and they are: they are shell inside YAML strings, so run-tests.sh
 # does not find them, test-shell-syntax.sh does not `bash -n` them, and the
 # linter never sees them either. test-ci-workflows.sh reads build.yml only
@@ -854,5 +856,111 @@ assert_contains "the two-kernel refusal says what it saw" \
 assert_not_contains "two installed kernels never start the chunkah container" \
     "$(calls_of "${two_kernels_dir}/calls")" "--mount=type=image"
 rm -f "${ARCHIVE}"
+
+# =============================================================================
+# D. "Require Universal Blue's signature on its images"
+# =============================================================================
+#
+# This step writes the policy `Build Image` pulls under. Every way it can be
+# wrong is quiet: a policy buildah does not read, a missing scope, or a step
+# moved after the build all leave a green build that checked nothing. So the
+# body is run against a `buildah` that keeps a copy of the policy it was called
+# under, and both the refusal it demands and the policy it leaves are read.
+
+SIGNATURE_STEP="Require Universal Blue's signature on its images"
+REQUIRE_SIGNATURE="${TMP_ROOT}/require-signature.sh"
+extract "${REQUIRE_SIGNATURE}" "${SIGNATURE_STEP}" 'sigstoreSigned'
+
+UPSTREAM_KEY="${REPO_ROOT}/ci/ublue-os-cosign.pub"
+BASE_IMAGE="$(sed -n 's/^ARG AURORA_IMAGE=//p' "${REPO_ROOT}/Containerfile"):$(sed -n 's/^ARG AURORA_TAG=//p' "${REPO_ROOT}/Containerfile")"
+
+# run_require_signature <case dir> <buildah exit status> <buildah stderr>
+run_require_signature() {
+    local dir=$1 status=$2 message=$3
+    mkdir -p "${dir}/bin" "${dir}/home"
+    : >"${dir}/calls"
+    cat >"${dir}/bin/buildah" <<PY
+#!/usr/bin/env bash
+dir=${dir@Q}
+printf '%s\n' "\$*" >>"\${dir}/calls"
+cp "\${HOME}/.config/containers/policy.json" "\${dir}/probe-policy.json"
+printf '%s\n' ${message@Q} >&2
+exit ${status}
+PY
+    chmod +x "${dir}/bin/buildah"
+    (
+        cd "${REPO_ROOT}" || exit 1
+        HOME="${dir}/home" GITHUB_WORKSPACE="${REPO_ROOT}" PATH="${dir}/bin:${PATH}" \
+            bash "${REQUIRE_SIGNATURE}" >"${dir}/out" 2>"${dir}/err"
+    )
+    printf '%s' "$?" >"${dir}/status"
+}
+
+# policy_key <policy file>: the key required of ghcr.io/ublue-os images.
+policy_key() {
+    jq -r '.transports.docker["ghcr.io/ublue-os"][0].keyPath' "$1"
+}
+
+# D1. buildah refuses the wrong key, so the build may go on under the right one
+refused_dir="$(mktemp -d "${TMP_ROOT}/signature-refused.XXXXXX")"
+run_require_signature "${refused_dir}" 125 \
+    "Error: copying system image: Source image rejected: invalid signature"
+refused_policy="${refused_dir}/home/.config/containers/policy.json"
+
+assert_eq "a pull refused under the wrong key lets the build go on" \
+    "0" "$(cat "${refused_dir}/status")"
+assert_eq "the refused pull is of the base image the Containerfile names" \
+    "pull ${BASE_IMAGE}" "$(calls_of "${refused_dir}/calls")"
+assert_eq "it is tried under this repository's key, which did not sign that image" \
+    "${REPO_ROOT}/cosign.pub" "$(policy_key "${refused_dir}/probe-policy.json")"
+assert_eq "the build is left with Universal Blue's key" \
+    "${UPSTREAM_KEY}" "$(policy_key "${refused_policy}")"
+assert_eq "the two policies differ in nothing but the key" \
+    "$(jq -S 'del(.. | .keyPath?)' "${refused_dir}/probe-policy.json")" \
+    "$(jq -S 'del(.. | .keyPath?)' "${refused_policy}")"
+assert_eq "a signature is the only thing that admits a ghcr.io/ublue-os image" \
+    '[{"signedIdentity":{"type":"matchRepository"},"type":"sigstoreSigned"}]' \
+    "$(jq -cS '.transports.docker["ghcr.io/ublue-os"] | map(del(.keyPath))' "${refused_policy}")"
+assert_eq "no narrower docker scope can exempt one of those images" \
+    "ghcr.io/ublue-os" "$(jq -r '.transports.docker | keys | join(",")' "${refused_policy}")"
+assert_eq "buildah is told to look for the signatures in the registry" \
+    $'docker:\n  ghcr.io/ublue-os:\n    use-sigstore-attachments: true' \
+    "$(cat "${refused_dir}/home/.config/containers/registries.d/ublue-os.yaml")"
+
+# D2. buildah pulls under the wrong key: it is not reading the policy
+ignored_dir="$(mktemp -d "${TMP_ROOT}/signature-ignored.XXXXXX")"
+run_require_signature "${ignored_dir}" 0 "Getting image source signatures"
+assert_eq "a pull that succeeds under the wrong key stops the build" \
+    "1" "$(cat "${ignored_dir}/status")"
+assert_contains "and the log says signatures are not being checked" \
+    "$(cat "${ignored_dir}/err")" "upstream signatures are not being checked"
+
+# D3. the pull fails for another reason, which proves nothing about the policy
+offline_dir="$(mktemp -d "${TMP_ROOT}/signature-offline.XXXXXX")"
+run_require_signature "${offline_dir}" 125 "Error: dial tcp: i/o timeout"
+assert_eq "a pull that fails for another reason stops the build too" \
+    "1" "$(cat "${offline_dir}/status")"
+assert_contains "and the log carries that reason" \
+    "$(cat "${offline_dir}/err")" "i/o timeout"
+
+# D4. the policy is in place for the build, and covers all it pulls
+# shellcheck disable=SC2016 # $step is a jq variable, bound by --arg
+assert_eq "the signature step comes directly before Build Image" "1" \
+    "$(jq -r --arg step "${SIGNATURE_STEP}" \
+        '[.jobs.build_push.steps[].name] | index("Build Image") - index($step)' <"${WF_JSON}")"
+
+# An image from any other place would fall through to the policy's `default`,
+# which accepts anything.
+unsigned_sources="$(sed -n 's/^FROM //p' "${REPO_ROOT}/Containerfile" |
+    sed "s#^\${AURORA_IMAGE}:\${AURORA_TAG}#${BASE_IMAGE}#" |
+    grep -vE '^(scratch |ghcr\.io/ublue-os/)')"
+assert_eq "every image the Containerfile pulls is under the scope the policy covers" \
+    "" "${unsigned_sources}"
+
+# The key itself: Universal Blue's, as published in ublue-os/aurora and
+# ublue-os/akmods. A swapped file would make the policy trust someone else.
+assert_eq "ci/ublue-os-cosign.pub is the key Universal Blue publishes" \
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHLRpBfPRYiMl9wb7s6fx47PzzNWu3zyJgXhWEvxoOgwv9CpwjbvUwR9qHxNMWkJhuGE6cjDA2hpy1I6NbA+24Q==" \
+    "$(grep -v '^-----' "${UPSTREAM_KEY}" | tr -d '\n')"
 
 finish

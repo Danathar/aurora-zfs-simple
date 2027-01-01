@@ -448,7 +448,7 @@ push_builds() {
     return 0
 }
 
-mapfile -t image_inputs < <(cd "${REPO_ROOT}" && git ls-files Containerfile build_files cosign.pub .github/workflows/build.yml)
+mapfile -t image_inputs < <(cd "${REPO_ROOT}" && git ls-files Containerfile build_files cosign.pub ci/ublue-os-cosign.pub .github/workflows/build.yml)
 if ((${#image_inputs[@]} < 4)); then
     _fail "found the files the image is built from" "git ls-files listed: ${image_inputs[*]}"
 fi

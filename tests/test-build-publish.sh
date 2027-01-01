@@ -862,6 +862,7 @@ Update Podman|name,run
 Move container storage to the large runner disk|name,run
 Get current date|id,name,run
 Image Metadata|id,name,uses,with
+Require Universal Blue's signature on its images|name,run
 Build Image|id,name,uses,with
 Rechunk Image with Chunkah|env,name,run
 Login to GitHub Container Registry|if,name,uses,with
@@ -880,9 +881,9 @@ assert_eq "every build_push step has exactly its expected keys, in order, so non
     "${expected_step_keys}" "${actual_step_keys}"
 
 # The row comparison above would also pass if the jq read nothing on both
-# sides, so prove it read the real job: eighteen steps, none without a name.
+# sides, so prove it read the real job: nineteen steps, none without a name.
 assert_eq "the key-set check read every build_push step" \
-    "18" "$(wf '[.jobs.build_push.steps[] | select(.name != null)] | length')"
+    "19" "$(wf '[.jobs.build_push.steps[] | select(.name != null)] | length')"
 
 # No step anywhere in the file may carry continue-on-error, whatever its value:
 # the tests job is the gate build_push needs, and a softened suite there
